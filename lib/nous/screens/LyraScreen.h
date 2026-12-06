@@ -25,7 +25,11 @@ class LyraScreen final : public ListMenuScreen {
  protected:
   void on_start() override;
   void on_select(int index) override;
-  void on_back() override {}  // root screen — nowhere to go back to
+  void on_back() override {}  // short Back opens Settings (handled in update)
+  void get_button_labels(const char* out[4]) const override {
+    ListMenuScreen::get_button_labels(out);
+    out[0] = "Settings";
+  }
 
  private:
   bool has_recent_ = false;
@@ -39,7 +43,6 @@ class LyraScreen final : public ListMenuScreen {
   int idx_series_       = -1;
   int idx_recent_books_ = -1;
   int idx_stats_        = -1;
-  int idx_settings_     = -1;
 
   static constexpr int kHiddenHoldFrames = 15;
   int back_hold_frames_ = 0;

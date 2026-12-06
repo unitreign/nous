@@ -174,7 +174,6 @@ void LyraExtScreen::on_start() {
   }
   idx_recent_books_ = item_idx++; add_item("Recent Books");
   idx_stats_        = item_idx++; add_item("Stats");
-  idx_settings_     = item_idx++; add_item("Settings");
 
   // Load or flag covers.
   for (int i = 0; i < num_books_; ++i) {
@@ -214,7 +213,6 @@ void LyraExtScreen::on_select(int index) {
   else if (index == idx_series_) app_->push_screen(ScreenId::SeriesList);
   else if (index == idx_recent_books_) app_->push_screen(ScreenId::RecentBooks);
   else if (index == idx_stats_)        app_->push_screen(ScreenId::GlobalStats);
-  else if (index == idx_settings_)     app_->push_screen(ScreenId::Settings);
 }
 
 void LyraExtScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& runtime) {
@@ -244,8 +242,8 @@ void LyraExtScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime
     back_was_down_ = false;
     const int held = back_hold_frames_;
     back_hold_frames_ = 0;
-    if (held >= kHiddenHoldFrames && app_)
-      app_->push_screen(ScreenId::HiddenBooks);
+    if (app_)
+      app_->push_screen(held >= kHiddenHoldFrames ? ScreenId::HiddenBooks : ScreenId::Settings);
     return;
   }
   ListMenuScreen::update(fwd, buf, runtime);
@@ -359,32 +357,14 @@ void LyraExtScreen::draw_all_(DrawBuffer& buf, std::optional<uint8_t> battery_pc
   const int nav_row_h = kNavPadV + ui_adv + kNavPadV;
   const int text_y_off = kNavPadV + ui_font_.baseline();
 
-  // All Books row — split 50/50 with Series if enabled, else full width
-  {
-    const bool sel_all = (selected() == idx_all_books_);
-    if (idx_series_ >= 0) {
-      const int half = W / 2;
-      const bool sel_series = (selected() == idx_series_);
-      if (sel_all)    draw_item_sel_(buf, 0,    y, half, nav_row_h);
-      if (sel_series) draw_item_sel_(buf, half, y, half, nav_row_h);
-      const bool inv_all    = sel_all    && sel_fills_bg_();
-      const bool inv_series = sel_series && sel_fills_bg_();
-      buf.draw_text_proportional(kPad, y + text_y_off, "All Books", ui_font_, inv_all);
-      buf.draw_text_proportional(half + kPad, y + text_y_off, "Series", ui_font_, inv_series);
-      buf.fill_rect(half, y, 1, nav_row_h, false);
-    } else {
-      if (sel_all) draw_item_sel_(buf, 0, y, W, nav_row_h);
-      const bool inv_all = sel_all && sel_fills_bg_();
-      buf.draw_text_proportional(kPad, y + text_y_off, "All Books", ui_font_, inv_all);
-    }
-    y += nav_row_h;
-  }
-
+  // All Books, then Series (when the series view is on), Recent Books, Stats.
+  // Settings is not listed: a short Back press opens it.
   struct NavItem { int idx; const char* label; };
   const NavItem nav[] = {
+    {idx_all_books_,    "All Books"},
+    {idx_series_,       "Series"},
     {idx_recent_books_, "Recent Books"},
     {idx_stats_,        "Stats"},
-    {idx_settings_,     "Settings"},
   };
   for (const auto& item : nav) {
     if (item.idx < 0) continue;
