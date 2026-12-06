@@ -18,6 +18,7 @@ class GlobalStatsScreen final : public ListMenuScreen {
 
   void draw_all_(DrawBuffer& buf, std::optional<uint8_t> battery_pct = std::nullopt) const override;
   int get_visible_count_(int, int) const override { return 0; }
+  void get_button_labels(const char* out[4]) const override;
 
  protected:
   void on_start() override;
@@ -33,11 +34,14 @@ class GlobalStatsScreen final : public ListMenuScreen {
   uint32_t total_page_turns_ = 0;
   uint32_t total_sessions_   = 0;
 
-  std::string most_read_title_;
-  std::string most_read_author_;
-  uint64_t most_read_ms_    = 0;
-  uint32_t most_read_opens_ = 0;
-  uint16_t most_read_pct_   = 0;
+  // Most recently opened book ("Reading now")
+  std::string now_title_;
+  std::string now_author_;
+  uint64_t now_ms_       = 0;
+  uint64_t now_left_ms_  = 0;
+  uint32_t now_opens_    = 0;
+  uint32_t now_turns_    = 0;
+  uint16_t now_pct_      = 0;
 
   BitmapFont title_font_;
 };

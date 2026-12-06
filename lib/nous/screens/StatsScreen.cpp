@@ -80,6 +80,100 @@ static std::vector<std::string> wrap_text(const std::string& text, const BitmapF
   return lines;
 }
 
+// ── Ledger layout helpers (shared by both stats screens) ─────────────────────
+// Label left, value right, dotted separators, section names in capitals on a
+// rule. Every row is one line of ui_font_, so it scales with the font setting.
+
+static constexpr int kLedgerM = 20;  // side margin
+
+static int text_w(const BitmapFont& f, const char* s) {
+  return static_cast<int>(f.word_width(s, std::strlen(s), FontStyle::Regular));
+}
+
+// Cut s with "..." until it fits max_w (UTF-8 safe).
+static std::string fit_text(std::string s, const BitmapFont& f, int max_w) {
+  if (text_w(f, s.c_str()) <= max_w) return s;
+  while (!s.empty()) {
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();
+    if (!s.empty()) s.pop_back();
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    if (text_w(f, (s + "...").c_str()) <= max_w) break;
+  }
+  return s + "...";
+}
+
+static void fmt_duration(uint64_t ms, char* out, size_t sz, const char* prefix = "") {
+  const uint64_t mins = ms / 60000ULL;
+  if (mins >= 60)
+    std::snprintf(out, sz, "%s%uh %02um", prefix, static_cast<unsigned>(mins / 60),
+                  static_cast<unsigned>(mins % 60));
+  else
+    std::snprintf(out, sz, "%s%um", prefix, static_cast<unsigned>(mins));
+}
+
+// Title font: 24px, or 32px when the row font is already 24px or larger,
+// so the title always stands above the rows.
+static const BitmapFont& pick_title_font(const BitmapFont& title24, const BitmapFont& header32,
+                                         const BitmapFont& rows) {
+  const BitmapFont& t = title24.valid() ? title24 : rows;
+  if (t.y_advance() <= rows.y_advance() && header32.valid()) return header32;
+  return t;
+}
+
+// Page title ("Stats" / "Library") + 2px rule.
+static void ledger_title(DrawBuffer& buf, const BitmapFont& tf, int& y, const char* title) {
+  buf.draw_text_proportional(kLedgerM - 4, y + tf.baseline(), title, tf, false);
+  y += tf.y_advance() + 4;
+  buf.fill_rect(0, y, buf.width(), 2, false);
+  y += 2 + 18;
+}
+
+// "READING NOW ─────────"
+static void ledger_section(DrawBuffer& buf, const BitmapFont& f, int& y, const char* label) {
+  const int W = buf.width();
+  buf.draw_text_proportional(kLedgerM, y + f.baseline(), label, f, false);
+  const int rx = kLedgerM + text_w(f, label) + 10;
+  const int ry = y + f.baseline() - f.baseline() / 3;
+  if (rx < W - kLedgerM) buf.fill_rect(rx, ry, W - kLedgerM - rx, 1, false);
+  y += f.y_advance() + 10;
+}
+
+static void ledger_dots(DrawBuffer& buf, int y) {
+  for (int x = kLedgerM; x < buf.width() - kLedgerM; x += 3) buf.set_pixel(x, y, false);
+}
+
+// One "label ........ value" row. Skipped (returns false) when it would run
+// into `bottom` (e.g. the tooltip bar at the largest font sizes).
+static bool ledger_row(DrawBuffer& buf, const BitmapFont& f, int& y, int bottom,
+                       const char* label, const char* value, bool dots_above) {
+  const int W     = buf.width();
+  const int row_h = f.y_advance() + 14;
+  if (y + row_h > bottom) return false;
+  if (dots_above) ledger_dots(buf, y);
+  const int base = y + 7 + f.baseline();
+  const int vw   = text_w(f, value);
+  const std::string l = fit_text(label, f, W - 2 * kLedgerM - vw - 16);
+  buf.draw_text_proportional(kLedgerM, base, l.c_str(), l.size(), f, false);
+  buf.draw_text_proportional(W - kLedgerM - vw, base, value, std::strlen(value), f, false);
+  y += row_h;
+  return true;
+}
+
+static void ledger_bar(DrawBuffer& buf, int y, int pct) {
+  static constexpr int kBarH = 10;
+  const int w = buf.width() - 2 * kLedgerM;
+  buf.fill_rect(kLedgerM, y, w, kBarH, false);
+  buf.fill_rect(kLedgerM + 1, y + 1, w - 2, kBarH - 2, true);
+  pct = std::max(0, std::min(100, pct));
+  const int filled = (w - 2) * pct / 100;
+  if (filled > 0) buf.fill_rect(kLedgerM + 1, y + 1, filled, kBarH - 2, false);
+}
+
+// Height reserved at the bottom for the Lyra tooltip bar.
+static int tooltip_reserve(const BitmapFont& sf) {
+  return 1 + 5 + sf.y_advance() + 5 + 10 + 8;
+}
+
 void StatsScreen::load_cover_() {
   cover_loaded_ = false;
   cover_data_.clear();
@@ -141,251 +235,116 @@ void StatsScreen::on_start() {
 
 void StatsScreen::draw_content_(DrawBuffer& buf) const {
   const int W = buf.width();
+  const int H = buf.height();
   buf.fill(true);
 
-  if (!subtitle_font_.valid()) return;
+  if (!ui_font_.valid()) return;
 
-  // Font tiers:
-  //   hf32 = 32px  (header_font_) — big progress %
-  //   tf24 = 24px  (title_font_)  — "Statistics", book title, author, KV values
-  //   vf18 = 18px  (ui_font_)     — chapter title, Ch.X of Y, "book complete", chapter %, KV labels
-  const BitmapFont& hf32 = header_font_.valid() ? header_font_ : ui_font_;
-  const BitmapFont& tf24 = title_font_.valid()  ? title_font_  : ui_font_;
-  const BitmapFont& vf18 = ui_font_;
+  // tf = 24px title font, f = ui_font_ (18px at the default size, follows the setting).
+  const BitmapFont& f  = ui_font_;
+  const BitmapFont& tf = pick_title_font(title_font_, header_font_, f);
+  const BitmapFont& sf = section_font_.valid() ? section_font_
+                       : (subtitle_font_.valid() ? subtitle_font_ : ui_font_);
+  const int bottom = H - tooltip_reserve(sf);
+  const int inner_w = W - 2 * kLedgerM;
 
-  static constexpr int kLM = 16;
-  static constexpr int kRM = 16;
-  const int inner_w = W - kLM - kRM;
+  int y = 14;
+  ledger_title(buf, tf, y, "Stats");
+  ledger_section(buf, f, y, "READING NOW");
 
-  int y = 12;
-
-  // ── "Statistics" header + 2px divider ───────────────────────────────────
-  buf.draw_text_proportional(kLM, y + tf24.baseline(), "Statistics", 10, tf24, false);
-  y += tf24.y_advance() + 3;
-  buf.fill_rect(0, y, W, 2, false);
-  y += 2 + 14;
-
-  // ── Top card: cover (left, aspect-ratio correct) + book info (right) ────
+  // ── Cover (if any) + title / author ───────────────────────────────────────
   {
-    static constexpr int kCardPad  = 10;
-    static constexpr int kCoverGap = 12;
-    static constexpr int kLineGap   = 6;
-
-    // ── Compute scaled cover size (preserve aspect ratio, max stats_cover_w wide)
-    int scaled_cov_w = 0, scaled_cov_h = 0;
+    static constexpr int kCoverGap = 14;
+    int cov_w = 0, cov_h = 0;
     if (cover_loaded_ && cover_w_ > 0 && cover_h_ > 0) {
-      scaled_cov_w = std::min(static_cast<int>(cover_w_), stats_cover_w(W));
-      scaled_cov_h = scaled_cov_w * static_cast<int>(cover_h_) / static_cast<int>(cover_w_);
+      cov_w = std::min(static_cast<int>(cover_w_), stats_cover_w(W));
+      cov_h = cov_w * static_cast<int>(cover_h_) / static_cast<int>(cover_w_);
+    }
+    const int text_x = kLedgerM + (cov_w > 0 ? cov_w + kCoverGap : 0);
+    const int text_w_max = W - kLedgerM - text_x;
+
+    auto title_lines = wrap_text(book_title_, tf, text_w_max, FontStyle::Regular);
+    if (title_lines.size() > 3) {
+      title_lines.resize(3);
+      title_lines[2] = fit_text(title_lines[2] + "...", tf, text_w_max);
+    }
+    auto auth_lines = wrap_text(author_, f, text_w_max, FontStyle::Regular);
+    if (auth_lines.size() > 2) {
+      auth_lines.resize(2);
+      auth_lines[1] = fit_text(auth_lines[1] + "...", f, text_w_max);
     }
 
-    // Text column: fixed slot based on scaled cover width
-    const int cover_col_w = scaled_cov_w > 0 ? scaled_cov_w + kCoverGap : 0;
-    const int text_x      = kLM + cover_col_w;
-    const int text_max_w  = W - text_x - kRM;
+    const int text_h = static_cast<int>(title_lines.size()) * tf.y_advance() +
+                       (auth_lines.empty() ? 0 : 4 + static_cast<int>(auth_lines.size()) * f.y_advance());
+    const int block_h = std::max(text_h, cov_h);
 
-    // Build uppercase title and word-wrap it (only field that wraps)
-    std::string uc = book_title_;
-    for (auto& c : uc) if (c >= 'a' && c <= 'z') c -= 32;
-    const auto title_lines = wrap_text(uc, tf24, text_max_w, FontStyle::Regular);
-    const int n_title = static_cast<int>(title_lines.size());
+    if (cov_w > 0)
+      blit_cover(buf, kLedgerM, y, cover_data_.data(), cover_w_, cover_h_, cov_w, cov_h);
 
-    // Truncate single-line fields (author, chapter title)
-    auto truncate = [&](const std::string& s, const BitmapFont& f, FontStyle fs) -> std::string {
-      std::string out = s;
-      while (!out.empty() &&
-             f.word_width(out.c_str(), out.size(), fs) > static_cast<uint32_t>(text_max_w)) {
-        if (out.size() > 3) { out.resize(out.size() - 1); out.back() = '.'; }
-        else break;
-      }
-      return out;
-    };
-    const auto auth_lines     = wrap_text(author_,        vf18, text_max_w, FontStyle::Regular);
-    const std::string chtitle = truncate(chapter_title_, vf18, FontStyle::Italic);
-
-    // Chapter label: "Chapter title  ·  Ch. X of Y"
-    char ch_buf[64];
-    if (chapter_count_ > 1)
-      std::snprintf(ch_buf, sizeof(ch_buf), "Ch. %d of %d", chapter_idx_ + 1, chapter_count_);
-    else
-      std::snprintf(ch_buf, sizeof(ch_buf), "Chapter %d", chapter_idx_ + 1);
-
-    // Measure text block height
-    int text_block_h = n_title * tf24.y_advance();
-    if (!auth_lines.empty()) text_block_h += (kLineGap + vf18.y_advance()) * static_cast<int>(auth_lines.size());
-    if (!chtitle.empty()) text_block_h += kLineGap + vf18.y_advance();
-    text_block_h += kLineGap + vf18.y_advance();  // Ch. X of Y always shown
-
-    // Card height: tallest of text block or cover (both with padding)
-    const int text_card_h  = kCardPad + text_block_h + kCardPad;
-    const int cover_card_h = scaled_cov_h > 0 ? scaled_cov_h + kCardPad * 2 : 0;
-    const int card_h       = std::max(text_card_h, cover_card_h);
-
-    // ── Draw cover, centred vertically in its slot
-    if (scaled_cov_w > 0) {
-      const int slot_h    = card_h - kCardPad * 2;
-      const int cov_y_off = (slot_h - scaled_cov_h) / 2;
-      blit_cover(buf, kLM, y + kCardPad + cov_y_off,
-                 cover_data_.data(), cover_w_, cover_h_, scaled_cov_w, scaled_cov_h);
+    int ty = y + (block_h - text_h) / 2;
+    for (const auto& l : title_lines) {
+      buf.draw_text_proportional(text_x, ty + tf.baseline(), l.c_str(), l.size(), tf, false);
+      ty += tf.y_advance();
     }
-
-    // ── Draw text block, centred vertically in card
-    int ty = y + (card_h - text_block_h) / 2;
-
-    for (int li = 0; li < n_title; ++li) {
-      buf.draw_text_proportional(text_x, ty + tf24.baseline(),
-                                 title_lines[li].c_str(), title_lines[li].size(), tf24, false);
-      ty += tf24.y_advance();
+    if (!auth_lines.empty()) ty += 4;
+    for (const auto& l : auth_lines) {
+      buf.draw_text_proportional(text_x, ty + f.baseline(), l.c_str(), l.size(), f, false);
+      ty += f.y_advance();
     }
-    for (const auto& al : auth_lines) {
-      ty += kLineGap;
-      buf.draw_text_proportional(text_x, ty + vf18.baseline(),
-                                 al.c_str(), al.size(), vf18, false);
-      ty += vf18.y_advance();
-    }
-    if (!chtitle.empty()) {
-      ty += kLineGap;
-      buf.draw_text_proportional(text_x, ty + vf18.baseline(),
-                                 chtitle.c_str(), chtitle.size(), vf18, false,
-                                 FontStyle::Italic);
-      ty += vf18.y_advance();
-    }
-    ty += kLineGap;
-    buf.draw_text_proportional(text_x, ty + vf18.baseline(),
-                               ch_buf, std::strlen(ch_buf), vf18, false);
-
-    y += card_h + 16;
+    y += block_h + 16;
   }
 
-  // ── Progress section ─────────────────────────────────────────────────────
+  // ── Book progress bar, "34%" left / "~2h 10m left" right ───────────────────
+  ledger_bar(buf, y, progress_pct_);
+  y += 10 + 6;
   {
-    static constexpr int kBarH    = 6;
-    static constexpr int kBarInner = kBarH - 2;
-
-    // Big book % (32px, centred)
-    char pct_buf[8];
+    char pct_buf[8], tl_buf[32];
     std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", progress_pct_);
-    {
-      const int pw = static_cast<int>(hf32.word_width(pct_buf, std::strlen(pct_buf), FontStyle::Regular));
-      buf.draw_text_proportional((W - pw) / 2, y + hf32.baseline(), pct_buf, std::strlen(pct_buf), hf32, false);
+    buf.draw_text_proportional(kLedgerM, y + f.baseline(), pct_buf, f, false);
+    if (progress_pct_ >= 100) {
+      std::snprintf(tl_buf, sizeof(tl_buf), "Finished");
+    } else if (time_left_ms_ > 0) {
+      fmt_duration(time_left_ms_, tl_buf, sizeof(tl_buf), "~");
+      std::strncat(tl_buf, " left", sizeof(tl_buf) - std::strlen(tl_buf) - 1);
+    } else {
+      tl_buf[0] = '\0';
     }
-    y += hf32.y_advance() + 4;
-
-    // "book complete" (18px, centred)
-    {
-      static const char kCaption[] = "book complete";
-      const int cw = static_cast<int>(vf18.word_width(kCaption, sizeof(kCaption) - 1, FontStyle::Regular));
-      buf.draw_text_proportional((W - cw) / 2, y + vf18.baseline(), kCaption, sizeof(kCaption) - 1, vf18, false);
+    if (tl_buf[0]) {
+      const int tw = text_w(f, tl_buf);
+      if (tw < inner_w - text_w(f, pct_buf) - 16)
+        buf.draw_text_proportional(W - kLedgerM - tw, y + f.baseline(), tl_buf, f, false);
     }
-    y += vf18.y_advance() + 10;
-
-    // Book progress bar
-    buf.fill_rect(kLM, y, inner_w, kBarH, false);
-    buf.fill_rect(kLM + 1, y + 1, inner_w - 2, kBarInner, true);
-    if (progress_pct_ > 0) {
-      const int filled = (inner_w - 2) * progress_pct_ / 100;
-      if (filled > 0) buf.fill_rect(kLM + 1, y + 1, filled, kBarInner, false);
-    }
-    y += kBarH + 8;
-
-    // Chapter % label (18px, right-aligned)
-    {
-      char cpct[20];
-      std::snprintf(cpct, sizeof(cpct), "Ch. %d%%", chapter_progress_pct_);
-      const int cw = static_cast<int>(vf18.word_width(cpct, std::strlen(cpct), FontStyle::Regular));
-      buf.draw_text_proportional(W - kRM - cw, y + vf18.baseline(), cpct, std::strlen(cpct), vf18, false);
-    }
-    y += vf18.y_advance() + 4;
-
-    // Chapter progress bar
-    buf.fill_rect(kLM, y, inner_w, kBarH, false);
-    buf.fill_rect(kLM + 1, y + 1, inner_w - 2, kBarInner, true);
-    if (chapter_progress_pct_ > 0) {
-      const int filled = (inner_w - 2) * chapter_progress_pct_ / 100;
-      if (filled > 0) buf.fill_rect(kLM + 1, y + 1, filled, kBarInner, false);
-    }
-    y += kBarH + 20;
+    y += f.y_advance() + 18;
   }
 
-  // Thin divider before key-value section
-  buf.fill_rect(kLM, y, inner_w, 1, false);
-  y += 14;
-
-  // ── Key-value rows (18px label / 24px value, two columns) ────────────────
-  {
-    const int col_w  = inner_w / 2;
-    const int row_h  = vf18.y_advance() + 3 + tf24.y_advance();
-    const int row_gap = 18;
-
-    char rt_buf[24], tl_buf[24], to_buf[12], pt_buf[12], ppm_buf[20], avg_buf[24];
-
-    {
-      const uint64_t mins = reading_ms_ / 60000ULL;
-      const uint64_t hrs  = mins / 60ULL;
-      const uint64_t mn   = mins % 60ULL;
-      if (hrs > 0)
-        std::snprintf(rt_buf, sizeof(rt_buf), "%uh %02um",
-                      static_cast<unsigned>(hrs), static_cast<unsigned>(mn));
-      else
-        std::snprintf(rt_buf, sizeof(rt_buf), "%um", static_cast<unsigned>(mins));
-    }
-
-    if (time_left_ms_ > 0) {
-      const uint64_t mins = time_left_ms_ / 60000ULL;
-      const uint64_t hrs  = mins / 60ULL;
-      const uint64_t mn   = mins % 60ULL;
-      if (hrs > 0)
-        std::snprintf(tl_buf, sizeof(tl_buf), "~%uh %02um",
-                      static_cast<unsigned>(hrs), static_cast<unsigned>(mn));
-      else
-        std::snprintf(tl_buf, sizeof(tl_buf), "~%um", static_cast<unsigned>(mins));
-    } else {
-      std::snprintf(tl_buf, sizeof(tl_buf), "\xe2\x80\x94");
-    }
-
-    std::snprintf(to_buf, sizeof(to_buf), "%u", static_cast<unsigned>(times_opened_));
-    std::snprintf(pt_buf, sizeof(pt_buf), "%u", static_cast<unsigned>(page_turns_));
-
-    if (page_turns_ > 0 && reading_ms_ > 0) {
-      const uint64_t x10 = (static_cast<uint64_t>(page_turns_) * 600000ULL) / reading_ms_;
-      std::snprintf(ppm_buf, sizeof(ppm_buf), "%llu.%llu/min",
-                    static_cast<unsigned long long>(x10 / 10),
-                    static_cast<unsigned long long>(x10 % 10));
-    } else {
-      std::snprintf(ppm_buf, sizeof(ppm_buf), "\xe2\x80\x94");
-    }
-
-    {
-      const uint64_t opened   = times_opened_ > 0 ? times_opened_ : 1;
-      const uint64_t avg_mins = (reading_ms_ / opened) / 60000ULL;
-      if (avg_mins >= 60)
-        std::snprintf(avg_buf, sizeof(avg_buf), "%uh %02um",
-                      static_cast<unsigned>(avg_mins / 60),
-                      static_cast<unsigned>(avg_mins % 60));
-      else
-        std::snprintf(avg_buf, sizeof(avg_buf), "%um", static_cast<unsigned>(avg_mins));
-    }
-
-    auto draw_kv = [&](int col, int top_y, const char* label, const char* value) {
-      const int cx = kLM + col * col_w + col_w / 2;
-      const int lw = static_cast<int>(vf18.word_width(label, std::strlen(label), FontStyle::Regular));
-      const int vw = static_cast<int>(tf24.word_width(value, std::strlen(value), FontStyle::Regular));
-      buf.draw_text_proportional(cx - lw / 2, top_y + vf18.baseline(),
-                                 label, std::strlen(label), vf18, false);
-      buf.draw_text_proportional(cx - vw / 2, top_y + vf18.y_advance() + 3 + tf24.baseline(),
-                                 value, std::strlen(value), tf24, false);
-    };
-
-    draw_kv(0, y, "Reading Time", rt_buf);
-    draw_kv(1, y, "Time Left",    tl_buf);
-    y += row_h + row_gap;
-
-    draw_kv(0, y, "Times Opened", to_buf);
-    draw_kv(1, y, "Avg. Session", avg_buf);
-    y += row_h + row_gap;
-
-    draw_kv(0, y, "Page Turns", pt_buf);
-    draw_kv(1, y, "Pages/min",  ppm_buf);
+  // ── Rows ──────────────────────────────────────────────────────────────────
+  char ch_buf[32], rt_buf[24], to_buf[12], avg_buf[24], pt_buf[12], ppm_buf[20];
+  if (chapter_count_ > 1)
+    std::snprintf(ch_buf, sizeof(ch_buf), "%d of %d \xc2\xb7 %d%%", chapter_idx_ + 1, chapter_count_,
+                  chapter_progress_pct_);
+  else
+    std::snprintf(ch_buf, sizeof(ch_buf), "%d%%", chapter_progress_pct_);
+  fmt_duration(reading_ms_, rt_buf, sizeof(rt_buf));
+  std::snprintf(to_buf, sizeof(to_buf), "%u", static_cast<unsigned>(times_opened_));
+  if (times_opened_ > 0)
+    fmt_duration(reading_ms_ / times_opened_, avg_buf, sizeof(avg_buf));
+  else
+    std::snprintf(avg_buf, sizeof(avg_buf), "\xe2\x80\x94");
+  std::snprintf(pt_buf, sizeof(pt_buf), "%u", static_cast<unsigned>(page_turns_));
+  if (page_turns_ > 0 && reading_ms_ > 0) {
+    const uint64_t x10 = (static_cast<uint64_t>(page_turns_) * 600000ULL) / reading_ms_;
+    std::snprintf(ppm_buf, sizeof(ppm_buf), "%llu.%llu", static_cast<unsigned long long>(x10 / 10),
+                  static_cast<unsigned long long>(x10 % 10));
+  } else {
+    std::snprintf(ppm_buf, sizeof(ppm_buf), "\xe2\x80\x94");
   }
+
+  (void)(ledger_row(buf, f, y, bottom, "Chapter", ch_buf, false) &&
+  ledger_row(buf, f, y, bottom, "Reading time", rt_buf, true) &&
+  ledger_row(buf, f, y, bottom, "Sessions", to_buf, true) &&
+  ledger_row(buf, f, y, bottom, "Avg. session", avg_buf, true) &&
+  ledger_row(buf, f, y, bottom, "Pages turned", pt_buf, true) &&
+  ledger_row(buf, f, y, bottom, "Pages / min", ppm_buf, true));
 }
 
 void StatsScreen::draw_all_(DrawBuffer& buf, std::optional<uint8_t>) const {
@@ -444,8 +403,9 @@ void GlobalStatsScreen::on_start() {
 
   total_books_ = 0; started_books_ = 0; finished_books_ = 0;
   total_read_ms_ = 0; total_page_turns_ = 0; total_sessions_ = 0;
-  most_read_title_.clear(); most_read_author_.clear();
-  most_read_ms_ = 0; most_read_opens_ = 0; most_read_pct_ = 0;
+  now_title_.clear(); now_author_.clear();
+  now_ms_ = 0; now_left_ms_ = 0; now_opens_ = 0; now_turns_ = 0; now_pct_ = 0;
+  uint32_t now_order = 0;
 
   const StringPool& pool = BookIndex::instance().pool();
   for (const auto& e : BookIndex::instance().entries()) {
@@ -455,12 +415,15 @@ void GlobalStatsScreen::on_start() {
     total_read_ms_    += e.read_time_ms;
     total_page_turns_ += e.page_turns;
     total_sessions_   += e.times_opened;
-    if (e.read_time_ms > most_read_ms_) {
-      most_read_ms_    = e.read_time_ms;
-      most_read_opens_ = e.times_opened;
-      most_read_pct_   = e.progress_pct;
-      most_read_title_ = e.title.to_string(pool);
-      most_read_author_= e.author.to_string(pool);
+    if (e.last_open_order > now_order) {
+      now_order    = e.last_open_order;
+      now_ms_      = e.read_time_ms;
+      now_left_ms_ = e.time_left_ms;
+      now_opens_   = e.times_opened;
+      now_turns_   = e.page_turns;
+      now_pct_     = e.progress_pct;
+      now_title_   = e.title.to_string(pool);
+      now_author_  = e.author.to_string(pool);
     }
   }
 }
@@ -476,23 +439,17 @@ void GlobalStatsScreen::draw_all_(DrawBuffer& buf, std::optional<uint8_t> batter
   const int H = buf.height();
   buf.fill(true);
 
-  const BitmapFont& hf32 = header_font_.valid() ? header_font_ : ui_font_;
-  const BitmapFont& tf24 = title_font_.valid()  ? title_font_  : ui_font_;
-  const BitmapFont& vf18 = ui_font_;
-  const BitmapFont& sf14 = subtitle_font_.valid() ? subtitle_font_ : ui_font_;
+  const BitmapFont& f  = ui_font_;
+  const BitmapFont& tf = pick_title_font(title_font_, header_font_, f);
+  const BitmapFont& sf = section_font_.valid() ? section_font_
+                       : (subtitle_font_.valid() ? subtitle_font_ : ui_font_);
+  const int bottom = H - tooltip_reserve(sf);
 
-  static constexpr int kLM = 16;
-  static constexpr int kRM = 16;
-  const int inner_w = W - kLM - kRM;
-
-  const bool is_lyra = is_lyra_family();
-  int y;
-
-  if (is_lyra) {
+  int y = 14;
+  if (is_lyra_family()) {
     // Lyra-style statusbar: "nous" brand + battery%, then rule — matching Lyra/LyraExt height.
     const int hf_adv = header_font_.valid() ? header_font_.y_advance() : ui_font_.y_advance();
     const BitmapFont& brand_f = brand_font_.valid() ? brand_font_ : ui_font_;
-    const BitmapFont& bf = section_font_.valid() ? section_font_ : ui_font_;
     static constexpr int kPad = 12;
 
     const int nous_y = 10 + (hf_adv - brand_f.y_advance()) / 2 + brand_f.baseline();
@@ -501,177 +458,99 @@ void GlobalStatsScreen::draw_all_(DrawBuffer& buf, std::optional<uint8_t> batter
     if (battery_pct) {
       char pbuf[8];
       std::snprintf(pbuf, sizeof(pbuf), "%u%%", static_cast<unsigned>(*battery_pct));
-      const int pw = static_cast<int>(bf.word_width(pbuf, std::strlen(pbuf), FontStyle::Regular));
-      const int bat_y = 10 + (hf_adv - bf.y_advance()) / 2 + bf.baseline();
-      buf.draw_text_proportional(W - kPad - pw, bat_y, pbuf, std::strlen(pbuf), bf, false);
+      const int pw = text_w(sf, pbuf);
+      const int bat_y = 10 + (hf_adv - sf.y_advance()) / 2 + sf.baseline();
+      buf.draw_text_proportional(W - kPad - pw, bat_y, pbuf, std::strlen(pbuf), sf, false);
     }
     const int rule_y = 10 + hf_adv + 8;
     buf.fill_rect(0, rule_y, W, 1, false);
     y = rule_y + 1 + 12;
-  } else {
-    y = 12;
   }
 
-  // ── "Library" header + 2px divider ─────────────────────────────────────────
-  buf.draw_text_proportional(kLM, y + tf24.baseline(), "Library", tf24, false);
-  y += tf24.y_advance() + 3;
-  buf.fill_rect(0, y, W, 2, false);
-  y += 2 + 14;
+  ledger_title(buf, tf, y, "Stats");
 
-  // ── Big book count (hf32, centred) ─────────────────────────────────────────
-  {
-    char cnt[8];
-    std::snprintf(cnt, sizeof(cnt), "%d", total_books_);
-    const int cw = static_cast<int>(hf32.word_width(cnt, std::strlen(cnt), FontStyle::Regular));
-    buf.draw_text_proportional((W - cw) / 2, y + hf32.baseline(), cnt, std::strlen(cnt), hf32, false);
-    y += hf32.y_advance() + 4;
-  }
-  {
-    static const char kCaption[] = "books in library";
-    const int cw = static_cast<int>(vf18.word_width(kCaption, sizeof(kCaption) - 1, FontStyle::Regular));
-    buf.draw_text_proportional((W - cw) / 2, y + vf18.baseline(), kCaption, sizeof(kCaption) - 1, vf18, false);
-    y += vf18.y_advance() + 8;
-  }
-
-  // ── Started / Finished on one row ──────────────────────────────────────────
-  {
-    char lb[24], rb[24];
-    std::snprintf(lb, sizeof(lb), "Started %d", started_books_);
-    std::snprintf(rb, sizeof(rb), "Finished %d", finished_books_);
-    buf.draw_text_proportional(kLM, y + vf18.baseline(), lb, std::strlen(lb), vf18, false);
-    const int rw = static_cast<int>(vf18.word_width(rb, std::strlen(rb), FontStyle::Regular));
-    buf.draw_text_proportional(W - kRM - rw, y + vf18.baseline(), rb, std::strlen(rb), vf18, false);
-    y += vf18.y_advance() + 6;
-  }
-
-  // ── Library progress bar ────────────────────────────────────────────────────
-  {
-    static constexpr int kBarH = 6, kBarInner = kBarH - 2;
-    buf.fill_rect(kLM, y, inner_w, kBarH, false);
-    buf.fill_rect(kLM + 1, y + 1, inner_w - 2, kBarInner, true);
-    if (total_books_ > 0 && finished_books_ > 0) {
-      const int filled = (inner_w - 2) * finished_books_ / total_books_;
-      if (filled > 0) buf.fill_rect(kLM + 1, y + 1, filled, kBarInner, false);
+  // ── READING NOW (most recently opened book) ────────────────────────────────
+  if (!now_title_.empty()) {
+    ledger_section(buf, f, y, "READING NOW");
+    const int inner_w = W - 2 * kLedgerM;
+    auto lines = wrap_text(now_title_, tf, inner_w, FontStyle::Regular);
+    if (lines.size() > 2) {
+      lines.resize(2);
+      lines[1] = fit_text(lines[1] + "...", tf, inner_w);
     }
-    y += kBarH + 6;
+    for (const auto& l : lines) {
+      buf.draw_text_proportional(kLedgerM, y + tf.baseline(), l.c_str(), l.size(), tf, false);
+      y += tf.y_advance();
+    }
+    if (!now_author_.empty()) {
+      const std::string a = fit_text(now_author_, f, inner_w);
+      buf.draw_text_proportional(kLedgerM, y + f.baseline(), a.c_str(), a.size(), f, false);
+      y += f.y_advance();
+    }
+    y += 12;
+    ledger_bar(buf, y, now_pct_);
+    y += 10 + 6;
+    char pct[8], left[32];
+    std::snprintf(pct, sizeof(pct), "%u%%", static_cast<unsigned>(now_pct_));
+    buf.draw_text_proportional(kLedgerM, y + f.baseline(), pct, f, false);
+    left[0] = '\0';
+    if (now_pct_ >= 100) {
+      std::snprintf(left, sizeof(left), "Finished");
+    } else if (now_left_ms_ > 0) {
+      fmt_duration(now_left_ms_, left, sizeof(left));
+      std::strncat(left, " left", sizeof(left) - std::strlen(left) - 1);
+    }
+    if (left[0])
+      buf.draw_text_proportional(W - kLedgerM - text_w(f, left), y + f.baseline(), left, f, false);
+    y += f.y_advance() + 10;
+
+    char rt[24], opens[16], turns[16];
+    fmt_duration(now_ms_, rt, sizeof(rt));
+    std::snprintf(opens, sizeof(opens), "%u", static_cast<unsigned>(now_opens_));
+    std::snprintf(turns, sizeof(turns), "%u", static_cast<unsigned>(now_turns_));
+    (void)(ledger_row(buf, f, y, bottom, "Reading time", rt, false) &&
+    ledger_row(buf, f, y, bottom, "Sessions", opens, true) &&
+    ledger_row(buf, f, y, bottom, "Pages turned", turns, true));
+    y += 18;
   }
 
-  // ── % label under bar ──────────────────────────────────────────────────────
-  {
-    const int pct = total_books_ > 0 ? finished_books_ * 100 / total_books_ : 0;
-    char pb[16];
-    std::snprintf(pb, sizeof(pb), "%d%% finished", pct);
-    const int pw = static_cast<int>(sf14.word_width(pb, std::strlen(pb), FontStyle::Regular));
-    buf.draw_text_proportional((W - pw) / 2, y + sf14.baseline(), pb, std::strlen(pb), sf14, false);
-    y += sf14.y_advance() + 14;
-  }
-
-  // ── 1px divider ────────────────────────────────────────────────────────────
-  buf.fill_rect(kLM, y, inner_w, 1, false);
-  y += 14;
-
-  // ── KV rows ────────────────────────────────────────────────────────────────
-  {
-    const int col_w  = inner_w / 2;
-    const int row_h  = vf18.y_advance() + 3 + tf24.y_advance();
-    const int row_gap = 18;
-
-    auto fmt_time = [](uint64_t ms, char* out, int sz) {
-      const uint64_t mins = ms / 60000ULL;
-      const uint64_t hrs  = mins / 60ULL;
-      const uint64_t mn   = mins % 60ULL;
-      if (hrs > 0)
-        std::snprintf(out, sz, "%uh %02um", (unsigned)hrs, (unsigned)mn);
-      else
-        std::snprintf(out, sz, "%um", (unsigned)mins);
-    };
-
-    auto draw_kv = [&](int col, int top_y, const char* label, const char* value) {
-      const int cx = kLM + col * col_w + col_w / 2;
-      const int lw = static_cast<int>(vf18.word_width(label, std::strlen(label), FontStyle::Regular));
-      const int vw = static_cast<int>(tf24.word_width(value, std::strlen(value), FontStyle::Regular));
-      buf.draw_text_proportional(cx - lw / 2, top_y + vf18.baseline(), label, std::strlen(label), vf18, false);
-      buf.draw_text_proportional(cx - vw / 2, top_y + vf18.y_advance() + 3 + tf24.baseline(),
-                                 value, std::strlen(value), tf24, false);
-    };
-
-    char rt[24], avg[24], pt[16], pps[16], sess[16], fin[16];
-    fmt_time(total_read_ms_, rt, sizeof(rt));
-    if (total_sessions_ > 0)
-      fmt_time(total_read_ms_ / total_sessions_, avg, sizeof(avg));
-    else
+  // ── LIBRARY ────────────────────────────────────────────────────────────────
+  if (y + f.y_advance() + 10 + f.y_advance() + 14 <= bottom) {
+    ledger_section(buf, f, y, "LIBRARY");
+    char books[16], sf_buf[32], rt[24], avg[24], pps[16];
+    std::snprintf(books, sizeof(books), "%d", total_books_);
+    std::snprintf(sf_buf, sizeof(sf_buf), "%d \xc2\xb7 %d", started_books_, finished_books_);
+    fmt_duration(total_read_ms_, rt, sizeof(rt));
+    if (total_sessions_ > 0) {
+      fmt_duration(total_read_ms_ / total_sessions_, avg, sizeof(avg));
+      std::snprintf(pps, sizeof(pps), "%u", static_cast<unsigned>(total_page_turns_ / total_sessions_));
+    } else {
       std::snprintf(avg, sizeof(avg), "\xe2\x80\x94");
-
-    std::snprintf(pt,   sizeof(pt),   "%u", (unsigned)total_page_turns_);
-    if (total_sessions_ > 0)
-      std::snprintf(pps, sizeof(pps), "%u", (unsigned)(total_page_turns_ / total_sessions_));
-    else
       std::snprintf(pps, sizeof(pps), "\xe2\x80\x94");
-
-    std::snprintf(sess, sizeof(sess), "%u", (unsigned)total_sessions_);
-    std::snprintf(fin,  sizeof(fin),  "%d books", finished_books_);
-
-    draw_kv(0, y, "Reading Time", rt);
-    draw_kv(1, y, "Avg. Session", avg);
-    y += row_h + row_gap;
-
-    draw_kv(0, y, "Page Turns",   pt);
-    draw_kv(1, y, "Pages/session", pps);
-    y += row_h + row_gap;
-
-    draw_kv(0, y, "Sessions",  sess);
-    draw_kv(1, y, "Finished",  fin);
-    y += row_h + 14;
-  }
-
-  // ── 1px divider ────────────────────────────────────────────────────────────
-  buf.fill_rect(kLM, y, inner_w, 1, false);
-  y += 10;
-
-  // ── Most Read ──────────────────────────────────────────────────────────────
-  if (!most_read_title_.empty()) {
-    {
-      static const char kLabel[] = "MOST READ";
-      buf.draw_text_proportional(kLM, y + sf14.baseline(), kLabel, sizeof(kLabel) - 1, sf14, false);
-      y += sf14.y_advance() + 6;
     }
-    {
-      std::string uc = most_read_title_;
-      for (auto& c : uc) if (c >= 'a' && c <= 'z') c -= 32;
-      while (uc.size() > 3 &&
-             tf24.word_width(uc.c_str(), uc.size(), FontStyle::Regular) > (uint32_t)inner_w) {
-        uc.resize(uc.size() - 1);
-        uc.back() = '.';
-      }
-      buf.draw_text_proportional(kLM, y + tf24.baseline(), uc.c_str(), uc.size(), tf24, false);
-      y += tf24.y_advance() + 3;
-    }
-    {
-      char sub[48];
-      const uint64_t hrs = most_read_ms_ / 3600000ULL;
-      const uint64_t mn  = (most_read_ms_ % 3600000ULL) / 60000ULL;
-      if (hrs > 0)
-        std::snprintf(sub, sizeof(sub), "%uh %02um \xc2\xb7 %u opens \xc2\xb7 %u%% done",
-                      (unsigned)hrs, (unsigned)mn, (unsigned)most_read_opens_, (unsigned)most_read_pct_);
-      else
-        std::snprintf(sub, sizeof(sub), "%um \xc2\xb7 %u opens \xc2\xb7 %u%% done",
-                      (unsigned)mn, (unsigned)most_read_opens_, (unsigned)most_read_pct_);
-      buf.draw_text_proportional(kLM, y + vf18.baseline(), sub, std::strlen(sub), vf18, false);
-    }
+    (void)(ledger_row(buf, f, y, bottom, "Books", books, false) &&
+    ledger_row(buf, f, y, bottom, "Started \xc2\xb7 Finished", sf_buf, true) &&
+    ledger_row(buf, f, y, bottom, "Reading time", rt, true) &&
+    ledger_row(buf, f, y, bottom, "Avg. session", avg, true) &&
+    ledger_row(buf, f, y, bottom, "Pages / session", pps, true));
   }
 
   // ── Bottom tooltip ──────────────────────────────────────────────────────────
   {
-    const BitmapFont& sf = section_font_.valid() ? section_font_ : sf14;
-
     static constexpr int kBotPad    = 5;
     static constexpr int kBotMargin = 10;
-
     const int box_y = H - (1 + kBotPad + sf.y_advance() + kBotPad + kBotMargin);
     const char* labels[4];
     get_button_labels(labels);
-    draw_lyra_tooltip_bar(buf, sf, buf.width(), box_y, labels);
+    draw_lyra_tooltip_bar(buf, sf, W, box_y, labels);
   }
+}
+
+void GlobalStatsScreen::get_button_labels(const char* out[4]) const {
+  out[0] = "Back";
+  out[1] = "";
+  out[2] = "";
+  out[3] = "";
 }
 
 void StatsScreen::get_button_labels(const char* out[4]) const {
