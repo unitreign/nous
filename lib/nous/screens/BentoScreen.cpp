@@ -113,9 +113,12 @@ void BentoScreen::on_start() {
   }
   idx_all_books_    = i++; add_item("All Books");
   idx_recent_books_ = i++; add_item("Recent Books");
-  idx_series_       = i++; add_item("Series");
+  if (app_ && app_->series_view_enabled()) {
+    idx_series_ = i++; add_item("Series");
+  } else {
+    idx_series_ = -1;
+  }
   idx_stats_        = i++; add_item("Stats");
-  idx_settings_     = i++; add_item("Settings");
 
   cover_data_.clear();
   cover_loaded_        = false;
@@ -201,8 +204,6 @@ void BentoScreen::on_select(int index) {
     app_->push_screen(ScreenId::SeriesList);
   } else if (index == idx_stats_) {
     app_->push_screen(ScreenId::GlobalStats);
-  } else if (index == idx_settings_) {
-    app_->push_screen(ScreenId::Settings);
   }
 }
 
@@ -231,8 +232,8 @@ void BentoScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& 
     back_was_down_ = false;
     const int held = back_hold_frames_;
     back_hold_frames_ = 0;
-    if (held >= kHiddenHoldFrames && app_)
-      app_->push_screen(ScreenId::HiddenBooks);
+    if (app_)
+      app_->push_screen(held >= kHiddenHoldFrames ? ScreenId::HiddenBooks : ScreenId::Settings);
     return;
   }
   ListMenuScreen::update(fwd, buf, runtime);
@@ -298,15 +299,16 @@ void BentoScreen::draw_all_(DrawBuffer& buf, std::optional<uint8_t> battery_pct)
   const int right_bot_y = right_mid_y + 1;
   const int right_bot_h = main_h - right_top_h - 1;
 
-  // Bottom row: 3 equal columns
-  const int col_w = W / 3;
+  // Bottom row: Series | Stats, or Stats alone when the series view is off.
+  const bool has_series = (idx_series_ >= 0);
+  const int col_w = has_series ? W / 2 : W;
 
   // ── Dividers ──────────────────────────────────────────────────────────────
   buf.fill_rect(0,         bottom_row_y - 1, W,       1,             false);
   buf.fill_rect(left_w,    main_y,           1,        main_h,        false);
   buf.fill_rect(right_x,   right_mid_y,      right_w,  1,             false);
-  buf.fill_rect(col_w,     bottom_row_y,     1,        bottom_row_h,  false);
-  buf.fill_rect(col_w * 2, bottom_row_y,     1,        bottom_row_h,  false);
+  if (has_series)
+    buf.fill_rect(col_w,   bottom_row_y,     1,        bottom_row_h,  false);
 
   const bool is_cover_mode = (theme_ == MenuTheme::BentoCover);
 
@@ -386,9 +388,12 @@ void BentoScreen::draw_all_(DrawBuffer& buf, std::optional<uint8_t> battery_pct)
   draw_cell(right_x, right_bot_y, right_w, right_bot_h, "Recent Books", selected() == idx_recent_books_);
 
   // ── Bottom row ────────────────────────────────────────────────────────────
-  draw_cell(0,          bottom_row_y, col_w,           bottom_row_h, "Series",   selected() == idx_series_);
-  draw_cell(col_w,      bottom_row_y, col_w,           bottom_row_h, "Stats",    selected() == idx_stats_);
-  draw_cell(col_w * 2,  bottom_row_y, W - col_w * 2,  bottom_row_h, "Settings", selected() == idx_settings_);
+  if (has_series) {
+    draw_cell(0,     bottom_row_y, col_w,     bottom_row_h, "Series", selected() == idx_series_);
+    draw_cell(col_w, bottom_row_y, W - col_w, bottom_row_h, "Stats",  selected() == idx_stats_);
+  } else {
+    draw_cell(0, bottom_row_y, W, bottom_row_h, "Stats", selected() == idx_stats_);
+  }
 
   // ── Tooltip bar ───────────────────────────────────────────────────────────
   if (section_font_.valid()) {
