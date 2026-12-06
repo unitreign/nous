@@ -133,6 +133,19 @@ class MainMenu final : public ListMenuScreen {
 
   // Visual index of the pinned "Stats" item (0 for non-Lyra, -1 when absent).
   int stats_item_idx_ = -1;
+  int series_item_idx_ = -1;  // pinned "Series" entry (list themes, series view on)
+
+  // Pinned rows at the top of the list (Stats, then Series) that are not books.
+  int pinned_count_() const {
+    return (stats_item_idx_ >= 0 ? 1 : 0) + (series_item_idx_ >= 0 ? 1 : 0);
+  }
+  bool is_pinned_(int v) const {
+    return (stats_item_idx_ >= 0 && v == stats_item_idx_) ||
+           (series_item_idx_ >= 0 && v == series_item_idx_);
+  }
+  const char* pinned_label_(int v) const {
+    return (series_item_idx_ >= 0 && v == series_item_idx_) ? "Series" : "Stats";
+  }
 
   // Number of separators with visual_index strictly less than v.
   int seps_before_(int v) const {
@@ -143,12 +156,11 @@ class MainMenu final : public ListMenuScreen {
   }
 
   int entries_index_for(int visual) const {
-    const int offset = (stats_item_idx_ >= 0) ? 1 : 0;
-    return visual - seps_before_(visual) - offset;
+    return visual - seps_before_(visual) - pinned_count_();
   }
 
   int visual_for_entries(int real) const {
-    int r = 0, v = (stats_item_idx_ >= 0) ? 1 : 0;
+    int r = 0, v = pinned_count_();
     while (v < count()) {
       while (v < count() && is_separator(v)) v++;
       if (v >= count()) break;

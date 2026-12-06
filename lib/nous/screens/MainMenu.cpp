@@ -127,6 +127,10 @@ void MainMenu::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& run
 }
 
 void MainMenu::on_select(int index) {
+  if (series_item_idx_ >= 0 && index == series_item_idx_) {
+    app_->push_screen(ScreenId::SeriesList);
+    return;
+  }
   if (stats_item_idx_ >= 0 && index == stats_item_idx_) {
     app_->push_screen(ScreenId::GlobalStats);
     return;
@@ -179,18 +183,18 @@ void MainMenu::scan_directory_(DrawBuffer& buf) {
 
 int MainMenu::count() const {
   return static_cast<int>(entries_.size()) + static_cast<int>(separators_.size())
-       + (stats_item_idx_ >= 0 ? 1 : 0);
+       + pinned_count_();
 }
 
 bool MainMenu::is_separator(int index) const {
-  if (stats_item_idx_ >= 0 && index == stats_item_idx_) return false;
+  if (is_pinned_(index)) return false;
   for (const auto& s : separators_)
     if (s.first == index) return true;
   return false;
 }
 
 bool MainMenu::is_item_converted(int index) const {
-  if (stats_item_idx_ >= 0 && index == stats_item_idx_) return false;
+  if (is_pinned_(index)) return false;
   if (is_separator(index)) return false;
   const int real = entries_index_for(index);
   if (real < 0 || real >= static_cast<int>(entries_.size())) return false;
@@ -198,7 +202,7 @@ bool MainMenu::is_item_converted(int index) const {
 }
 
 std::string_view MainMenu::get_item_label(int index) const {
-  if (stats_item_idx_ >= 0 && index == stats_item_idx_) return "Stats";
+  if (is_pinned_(index)) return pinned_label_(index);
   if (is_separator(index)) {
     for (const auto& s : separators_)
       if (s.first == index) return s.second;
@@ -242,7 +246,7 @@ std::string_view MainMenu::get_item_label(int index) const {
 }
 
 std::string_view MainMenu::get_item_subtitle(int index) const {
-  if (stats_item_idx_ >= 0 && index == stats_item_idx_) return {};
+  if (is_pinned_(index)) return {};
   if (is_separator(index)) return {};
   int real = entries_index_for(index);
   if (real < 0 || real >= static_cast<int>(entries_.size())) return {};
@@ -276,7 +280,7 @@ std::string MainMenu::nous_header_left() const {
 }
 
 std::string_view MainMenu::get_item_right(int index) const {
-  if (stats_item_idx_ >= 0 && index == stats_item_idx_) return {};
+  if (is_pinned_(index)) return {};
   if (is_separator(index)) return {};
   int real = entries_index_for(index);
   if (real < 0 || real >= static_cast<int>(entries_.size())) return {};
@@ -306,8 +310,10 @@ void MainMenu::populate_list_() {
   const StringPool& bpool = BookIndex::instance().pool();
   const bool is_stele = (ListMenuScreen::theme() == ListMenuScreen::MenuTheme::Stele);
   // Stats pinned item at index 0 for non-Lyra-family themes (Lyra/Bento have their own home screen entry).
+  // Series follows it when the series view is on; it opens the series list.
   stats_item_idx_ = ListMenuScreen::is_lyra_family() ? -1 : 0;
-  const int sep_offset = (stats_item_idx_ >= 0) ? 1 : 0;
+  series_item_idx_ = (stats_item_idx_ >= 0 && app_ && app_->series_view_enabled()) ? 1 : -1;
+  const int sep_offset = pinned_count_();
   force_chronicle_list_ = ListMenuScreen::is_lyra_family();
   const bool check_mrb = app_ && app_->data_dir_ &&
       (app_->show_converted_indicator() || is_stele);
@@ -467,7 +473,7 @@ void MainMenu::draw_all_(DrawBuffer& buf, std::optional<uint8_t> battery_pct) co
   int library_num = 0;
   const int so = scroll_offset();
   for (int vi = (sep_vi >= 0 ? sep_vi + 1 : 0); vi < so; ++vi)
-    if (!is_separator(vi) && !(stats_item_idx_ >= 0 && vi == stats_item_idx_))
+    if (!is_separator(vi) && !is_pinned_(vi))
       ++library_num;
 
   // ── Item list ─────────────────────────────────────────────────────────────
@@ -477,14 +483,15 @@ void MainMenu::draw_all_(DrawBuffer& buf, std::optional<uint8_t> battery_pct) co
   for (int vi = so; vi < count() && item_y < H; ++vi) {
     if (is_separator(vi)) continue;
 
-    // Pinned Stats item — draw and advance before any book-entry logic.
-    if (stats_item_idx_ >= 0 && vi == stats_item_idx_) {
+    // Pinned Stats/Series items — draw and advance before any book-entry logic.
+    if (is_pinned_(vi)) {
+      const char* plabel = pinned_label_(vi);
       const bool sel = (vi == selected());
       if (sel) draw_item_sel_(buf, 0, item_y, W, slot_h - 1);
       const bool inv = sel && sel_fills_bg_();
       buf.draw_text_proportional(kLPad + kNumW + kNumGap,
                                  item_y + kItemPadT + ui_font_.baseline(),
-                                 "Stats", 5, ui_font_, inv);
+                                 plabel, std::strlen(plabel), ui_font_, inv);
       buf.fill_rect(0, item_y + slot_h - 1, W, 1, false);
       item_y += slot_h;
       continue;
