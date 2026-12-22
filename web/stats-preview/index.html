@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<!-- connect-src 'none': the browser refuses any request this page's code tries to make. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Nous — Stats</title>
+<link rel="stylesheet" href="/css/style.css">
+<style>
+:root { --muted: #6b665c; --dot: #a59e90; --mono: "DM Mono", ui-monospace, monospace; }
+body { font-size: 17px; line-height: 1.45; }
+input, summary { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+[hidden] { display: none !important; }
+main { width: min(980px, calc(100% - 48px)); margin: 0 auto; padding: 48px 0 80px; }
+h1 { font-size: 40px; font-weight: 400; letter-spacing: -.045em; line-height: 1.1; margin: 0 0 6px; }
+.sub { color: var(--muted); margin: 0; }
+.toolbar { gap: 10px 14px; margin-top: 26px; font: 12px var(--mono); }
+.btn { background: none; border: 1px solid var(--line); padding: 10px 14px; font: 12px var(--mono); color: inherit; }
+.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn.solid { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.solid:hover:not(:disabled) { background: #444; }
+.btn:disabled { opacity: .5; cursor: default; }
+#state { color: var(--muted); } #state.on { color: var(--ok); } #state.err { color: var(--err); }
+.private { margin: 20px 0 0; padding: 13px 0; border-block: 1px solid var(--line); }
+.private b { font-weight: 600; }
+.private a, .link { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--dot); }
+.private a:hover, .link:hover { text-decoration-color: currentColor; }
+.notice { margin: 20px 0 0; padding: 13px 18px; background: var(--soft); }
+
+h2 { display: flex; align-items: center; gap: 14px; font-size: 25px; font-weight: 400; letter-spacing: -.03em; margin: 0 0 14px; }
+h2::after { content: ""; flex: 1; height: 1px; background: var(--ink); order: 1; }
+section { margin-top: 56px; scroll-margin-top: 80px; }
+.split { display: grid; grid-template-columns: 1.15fr 1fr; gap: 56px; margin-top: 48px; }
+.split section { margin: 0; min-width: 0; }
+
+.cover { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--ink); image-rendering: auto; }
+.now { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 22px; align-items: start; }
+.now h3 { font-size: 29px; font-weight: 500; letter-spacing: -.03em; line-height: 1.1; margin: 0 0 4px; text-wrap: balance; overflow-wrap: anywhere; }
+.by { color: var(--muted); }
+.meter { height: 8px; border: 1px solid var(--ink); background: var(--paper); }
+.meter i { display: block; height: 100%; background: var(--ink); }
+.now .meter { height: 11px; margin: 20px 0 7px; }
+.ends { display: flex; justify-content: space-between; gap: 12px; }
+.num { font-variant-numeric: tabular-nums lining-nums; }
+dl { margin: 0; }
+dl div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px dotted var(--dot); }
+dl div:first-child { border-top: 0; }
+dd { margin: 0; font-variant-numeric: tabular-nums lining-nums; text-align: right; }
+.now + dl { margin-top: 18px; }
+
+/* Between syncs */
+.synchead { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px 40px; margin-bottom: 24px; }
+.lead { margin: 0; max-width: 60ch; }
+.lead b { font-weight: 600; }
+.tabs { display: flex; gap: 20px; font: 12px var(--mono); }
+.tabs button { background: none; border: 0; border-bottom: 1px solid transparent; padding: 6px 0; color: var(--muted); font: inherit; }
+.tabs button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); }
+.plot { position: relative; height: 200px; margin-left: 44px; border-bottom: 1px solid var(--ink); }
+.grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.grid span { position: absolute; right: 100%; margin-right: 10px; transform: translateY(-50%); font: 12px var(--mono); color: var(--muted); }
+.bars { position: absolute; inset: 0; display: flex; }
+.bar { flex: 1; position: relative; border: 0; background: none; padding: 0; min-width: 0; }
+.bar i { position: absolute; bottom: 0; left: 50%; width: 24px; max-width: 70%; min-height: 2px; transform: translateX(-50%); background: var(--brown); border-radius: 4px 4px 0 0; }
+.bar:last-child i, .bar:hover i, .bar:focus-visible i { background: var(--ink); }
+.bar b { position: absolute; left: 0; right: 0; font: 500 12px var(--mono); }
+.ticks { display: flex; margin-left: 44px; font: 12px/1.4 var(--mono); color: var(--muted); }
+.ticks span { flex: 1; text-align: center; padding-top: 7px; min-width: 0; white-space: nowrap; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); padding: 8px 11px; font: 12px/1.55 var(--mono); white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); z-index: 5; }
+.note { color: var(--muted); font-size: 15.5px; margin: 16px 0 0; max-width: 68ch; }
+
+/* Sync history as a ledger */
+.log { width: 100%; border-collapse: collapse; }
+.log th { font: 12px var(--mono); color: var(--muted); text-align: left; padding: 0 24px 9px 0; border-bottom: 1px solid var(--ink); }
+.log td { padding: 12px 24px 12px 0; border-bottom: 1px dotted var(--dot); vertical-align: baseline; }
+.log :is(th, td):last-child { padding-right: 0; text-align: right; }
+.log .when { white-space: nowrap; font-size: 18.5px; width: 1%; }
+.log .amount { width: 34%; }
+.log .amount > div { display: flex; align-items: center; gap: 12px; }
+.log .amount i { flex: none; height: 8px; background: var(--brown); border-radius: 0 4px 4px 0; min-width: 2px; }
+.log tbody tr:first-child .amount i { background: var(--ink); }
+.log .amount span { white-space: nowrap; }
+.log .what { color: var(--muted); }
+.log tfoot td { border-bottom: 0; border-top: 1px solid var(--ink); font-weight: 600; }
+.log tbody tr:last-child td { border-bottom: 0; }
+
+/* Books */
+.filters { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin-bottom: 8px; }
+.filters input { margin-left: auto; width: 220px; background: var(--paper); border: 1px solid var(--line); padding: 8px 10px; border-radius: 0; font: 12px var(--mono); }
+.books { width: 100%; border-collapse: collapse; }
+.books thead th { text-align: right; font: 12px var(--mono); padding: 0; border-bottom: 1px solid var(--ink); }
+.books thead th:nth-child(-n+3) { text-align: left; }
+.books thead button { background: none; border: 0; padding: 9px 0 9px 14px; color: var(--muted); font: inherit; white-space: nowrap; }
+.books thead th:nth-child(-n+3) button { padding-left: 0; }
+.books th[aria-sort] button { color: var(--ink); }
+.books td { padding: 10px 0 10px 14px; border-bottom: 1px dotted var(--dot); text-align: right; white-space: nowrap; }
+.books td:nth-child(-n+3) { text-align: left; padding-left: 0; }
+.books td:nth-child(1) { width: 54px; padding-right: 16px; }
+.books td:nth-child(2) { white-space: normal; padding-right: 20px; overflow-wrap: anywhere; }
+.books td:nth-child(3) { width: 170px; }
+.books .t { background: none; border: 0; padding: 0; text-align: left; font: inherit; color: inherit; font-size: 18.5px; line-height: 1.2; }
+.books .t:hover { text-decoration: underline; text-underline-offset: 3px; }
+.books .by { font-size: 15.5px; }
+.books tr.open td { border-bottom-color: transparent; }
+.pro { display: flex; align-items: center; gap: 10px; }
+.pro .meter { flex: 1; } .pro span { width: 62px; }
+.books td.det { padding: 0 0 22px 54px; white-space: normal; text-align: left; }
+.det dl { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; max-width: 640px; }
+.det dl div:nth-child(2) { border-top: 0; }
+.dim { color: var(--muted); }
+
+/* Series */
+.series > div { display: grid; grid-template-columns: 210px minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 14px 0; border-top: 1px dotted var(--dot); }
+.series > div:first-child { border-top: 0; }
+.vols { display: flex; flex-wrap: wrap; gap: 10px 8px; }
+.vols figure { margin: 0; width: 44px; }
+.vols .meter { height: 5px; margin-top: 4px; }
+
+.empty { margin-top: 44px; display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+.empty h3 { font-size: 25px; font-weight: 400; letter-spacing: -.03em; margin: 0 0 8px; }
+.empty ol { padding-left: 1.2em; margin: 0; } .empty li { padding: 3px 0; } .empty p { margin: 0 0 16px; }
+code { font: 14px var(--mono); overflow-wrap: anywhere; }
+
+.data { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 56px; align-items: start; }
+.data p { margin: 0 0 14px; }
+footer { font-size: 12px; }
+
+@media (max-width: 760px) {
+  main { width: calc(100% - 32px); padding-top: 32px; }
+  .top { padding: 0 16px; } .top-right { display: none; }
+  .split, .empty, .data { grid-template-columns: minmax(0, 1fr); gap: 44px; } .data { gap: 20px; }
+  .now { grid-template-columns: 96px minmax(0, 1fr); gap: 16px; } .now h3 { font-size: 24px; }
+  .synchead { flex-direction: column; align-items: flex-start; }
+  .log thead { display: none; }
+  .log tr { display: grid; grid-template-columns: 1fr auto; padding: 11px 0; border-bottom: 1px dotted var(--dot); }
+  .log td, .log .when, .log .amount { border: 0; padding: 0; width: auto; }
+  .log .amount { grid-column: 1 / -1; grid-row: 2; } .log .amount i { max-width: 60%; }
+  .log .what { grid-column: 1 / -1; grid-row: 3; font-size: 15.5px; }
+  .log tfoot tr { border: 0; border-top: 1px solid var(--ink); } .log tfoot .amount { grid-row: 1; grid-column: 2; text-align: right; } .log tfoot td:last-child, .log tfoot .what { display: none; }
+  .books thead { display: none; }
+  .books td:nth-child(n+4) { display: none; }
+  .books td:nth-child(3) { width: 112px; } .pro { display: block; } .pro span { width: auto; }
+  .books td.det { padding-left: 0; }
+  .filters input { margin-left: 0; width: 100%; }
+  .det dl { grid-template-columns: 1fr; } .det dl div:nth-child(2) { border-top: 1px dotted var(--dot); }
+  .series > div { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .bar b { display: none; }
+  .ticks span:nth-last-child(even) { visibility: hidden; }
+  footer { flex-direction: column; gap: 10px; } .fork { text-align: left; }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a href="/" class="wordmark">NOUS</a>
+  <nav class="top-nav">
+    <a href="/manager">Manager</a>
+    <a href="/stats-preview" class="active">Stats</a>
+    <a href="/fonts">Fonts</a>
+  </nav>
+  <div class="top-right"><span>CFW</span></div>
+</header>
+
+<main>
+  <h1>Stats</h1>
+  <p class="sub">Your reading, straight from the device.</p>
+  <div class="toolbar">
+    <button class="btn solid" id="connect">Connect device</button>
+    <button class="btn" id="disconnect" hidden>Disconnect</button>
+    <button class="btn" id="openfile">Open a saved file</button>
+    <input type="file" id="file" accept=".dat,.txt" hidden>
+    <span id="state" role="status">Not connected</span>
+  </div>
+  <p class="private"><b>No data is collected.</b> Your stats go from the device to this browser and nowhere else. <a href="#privacy">What stays on this computer</a></p>
+  <p class="notice" id="notice" role="alert" hidden></p>
+
+  <div id="none" class="empty">
+    <div>
+      <h3>Connect your X4 to see your stats</h3>
+      <p>Close the book you're reading first. Its latest pages are only saved when it closes.</p>
+      <ol><li>Plug the device in with a USB data cable.</li><li>Wake it up.</li><li>Press Connect device and pick it from the list.</li></ol>
+    </div>
+    <div>
+      <h3>No cable?</h3>
+      <p>Take the SD card out and open <code>.microreader/book_index.dat</code> from it.</p>
+      <p class="by">Connecting needs Chrome or Edge on a computer. Opening a file works in any browser.</p>
+    </div>
+  </div>
+
+  <div id="data" hidden>
+    <div class="split">
+      <section><h2 id="nowh">Reading now</h2><div id="now"></div></section>
+      <section><h2>Library</h2><dl id="lib"></dl></section>
+    </div>
+    <section id="syncsec"><h2>Between syncs</h2><div id="sync"></div></section>
+    <section><h2>Books</h2>
+      <div class="filters"><div class="tabs" id="filters"></div><input type="search" id="q" placeholder="Search title or author" aria-label="Search title or author"></div>
+      <table class="books"><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table>
+    </section>
+    <section id="seriessec"><h2>Series</h2><div class="series" id="series"></div></section>
+  </div>
+
+  <section id="privacy"><h2>Your data stays with you</h2>
+    <div class="data">
+      <dl>
+        <div><dt>Collected by nous</dt><dd>Nothing</dd></div>
+        <div><dt>Uploaded</dt><dd>Nothing</dd></div>
+        <div><dt>Written to your device</dt><dd>Nothing</dd></div>
+        <div><dt>Accounts, cookies, analytics</dt><dd>None</dd></div>
+        <div><dt>Hidden books</dt><dd>Never shown or saved</dd></div>
+      </dl>
+      <div>
+        <p>Your last sync, covers and sync history are saved in this browser, on this computer. Clearing your browser data erases them, and other computers won't have them.</p>
+        <p>The page also tells your browser to block it from sending requests with your data. Like most websites, it does load its fonts from Google Fonts.</p>
+        <button class="btn" id="wipe">Delete everything saved here</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div>NOUS / STATS · 2026</div>
+  <div class="fork">No data collected. Everything stays in your browser.</div>
+</footer>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s), sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const nf = x => x.toLocaleString('en');
+const MIN = 60000;
+const dur = ms => { const m = Math.round(ms / MIN); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : m || !ms ? `${m}m` : 'under 1m'; };
+const day = t => { const d = new Date(t); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }); };
+const range = (a, b) => day(a) === day(b) ? day(b) : `${day(a)} – ${day(b)}`;
+const clock = t => `${day(t)} at ${new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+
+// ── Saved in this browser only ───────────────────────────────────────────────
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem('nous-stats-' + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('nous-stats-' + k, JSON.stringify(v)); return true; } catch { return false; } },
+  clear() { try { Object.keys(localStorage).filter(k => k.startsWith('nous-stats-')).forEach(k => localStorage.removeItem(k)); } catch {} },
+};
+
+// ── USB protocol (same as the Manager: "CMND" + 'T' reads a file) ────────────
+const CRC = new Uint32Array(256).map((_, i) => { for (let j = 0; j < 8; j++) i = i & 1 ? 0xEDB88320 ^ (i >>> 1) : i >>> 1; return i; });
+const crc32 = d => { let c = ~0; for (const b of d) c = CRC[(c ^ b) & 255] ^ (c >>> 8); return ~c >>> 0; };
+const utf8 = new TextEncoder(), wait = ms => new Promise(r => setTimeout(r, ms));
+
+class Link {
+  constructor(port, onLost) { this.port = port; this.onLost = onLost; this.buf = new Uint8Array(0); this.dead = false; this.wake = () => {}; }
+  async open() { await this.port.open({ baudRate: 115200, bufferSize: 16384 }); this.pumping = this.pump(); }
+  async pump() {
+    try {
+      this.reader = this.port.readable.getReader();
+      for (;;) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        const n = new Uint8Array(this.buf.length + value.length); n.set(this.buf); n.set(value, this.buf.length);
+        this.buf = n; this.wake();
+      }
+    } catch {} finally { this.reader?.releaseLock(); this.dead = true; this.wake(); if (!this.closing) this.onLost(); }
+  }
+  async more(deadline) {
+    if (this.dead) throw new Error('The device was disconnected.');
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error('The device stopped answering.');
+    await new Promise(r => { const t = setTimeout(r, left); this.wake = () => { clearTimeout(t); r(); }; });
+  }
+  async take(n, ms = 8000) {
+    const end = Date.now() + ms;
+    while (this.buf.length < n) await this.more(end);
+    const out = this.buf.slice(0, n); this.buf = this.buf.slice(n); return out;
+  }
+  async line(end) {
+    let i; while ((i = this.buf.indexOf(10)) < 0) await this.more(end);
+    const l = new TextDecoder().decode(this.buf.slice(0, i)).replace(/\r$/, ''); this.buf = this.buf.slice(i + 1); return l;
+  }
+  async write(b) { const w = this.port.writable.getWriter(); try { await w.write(b); } finally { w.releaseLock(); } }
+  // Returns null if the file doesn't exist.
+  async read(path, max) {
+    const p = utf8.encode(path);
+    this.buf = new Uint8Array(0);
+    await this.write(new Uint8Array([0x43, 0x4D, 0x4E, 0x44, 0x54, p.length & 255, p.length >> 8, ...p]));
+    const end = Date.now() + 8000;
+    for (;;) {  // device log lines can appear before the reply
+      const l = await this.line(end);
+      if (l.endsWith('READY')) break;
+      if (l.includes('ERR:fopen')) return null;
+      if (l.includes('ERR:')) throw new Error('The device refused to send its stats.');
+    }
+    try {
+      const size = new DataView((await this.take(4)).buffer).getUint32(0, true);
+      if (size > max) throw new Error('The device sent something unexpected. Try again.');
+      const out = new Uint8Array(size);
+      for (let at = 0; at < size;) {
+        const part = await this.take(Math.min(2048, size - at));
+        out.set(part, at); at += part.length;
+        await this.write(new Uint8Array([6]));
+      }
+      if (new DataView((await this.take(4)).buffer).getUint32(0, true) !== crc32(out)) throw new Error('The copy was damaged on the way. Try again.');
+      return out;
+    } catch (e) {  // anything but an ACK makes the device give up instead of waiting 30s
+      if (!this.dead) { await this.write(new Uint8Array([0x15])).catch(() => {}); await wait(300); }
+      throw e;
+    }
+  }
+  async close() { this.closing = true; try { await this.reader?.cancel(); await this.pumping; await this.port.close(); } catch {} }
+}
+
+// ── book_index.dat ───────────────────────────────────────────────────────────
+// path|title|author|open order|ms read|times opened|page turns|progress|chapters|ms left|chars|series|volume
+const DATA = '/sdcard/.microreader';
+function parse(text) {
+  const lines = text.split(/\r?\n/);
+  if (!lines[0].startsWith('#microreader-index v')) throw new Error("That isn't a nous stats file. Pick book_index.dat from the .microreader folder.");
+  const books = [];
+  for (const l of lines.slice(1)) {
+    const f = l.split('|');
+    if (f.length < 3 || f[0].includes('/.hidden/')) continue;
+    const n = i => Math.max(0, Number(f[i]) || 0);
+    books.push({ id: books.length, line: l, path: f[0], title: f[1] || f[0].split('/').pop(), author: f[2], order: n(3), ms: n(4), opens: n(5), turns: n(6),
+      pct: Math.min(100, n(7)), left: n(9), series: f[11] || '', vol: n(12) });
+  }
+  [...books].filter(b => b.order).sort((a, b) => b.order - a.order).forEach((b, i) => b.ago = i);
+  return books;
+}
+const fnv = bytes => { let h = 2166136261; for (const b of bytes) h = Math.imul(h ^ b, 16777619); return (h >>> 0).toString(16).padStart(8, '0'); };
+const hash = b => fnv(utf8.encode(b.path));
+function coverPath(b) {
+  const name = b.path.split('/').pop(), dot = name.lastIndexOf('.');
+  return `${DATA}/cache/${dot < 0 ? name : name.slice(0, dot)}_${hash(b)}/cover.bin`;
+}
+// cover.bin: width, height (uint16), then 1-bit rows, 1 = white
+function coverImage(d) {
+  const w = d[0] | d[1] << 8, h = d[2] | d[3] << 8, stride = (w + 7) >> 3;
+  if (!w || !h || w > 1000 || h > 1000 || d.length < 4 + stride * h) return null;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'), im = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = d[4 + y * stride + (x >> 3)] >> (7 - (x & 7)) & 1 ? 255 : 0, i = (y * w + x) * 4;
+    im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+// ── Sync history ─────────────────────────────────────────────────────────────
+// seen: totals already counted per book. mark: when they were counted.
+function addToHistory(books, now) {
+  const cur = new Map();
+  for (const b of books) {
+    const k = b.title + '\u0001' + b.author, c = cur.get(k) || { title: b.title, ms: 0, turns: 0 };
+    c.ms += b.ms; c.turns += b.turns; cur.set(k, c);
+  }
+  let h = store.get('history');
+  if (h?.v !== 1) h = { v: 1, first: now, mark: now, seen: null, bars: [] };
+  // No book in common means another device: start counting it from here.
+  const known = h.seen && (!Object.keys(h.seen).length || !cur.size || [...cur.keys()].some(k => h.seen[k]));
+  const got = [];
+  if (known) for (const [k, c] of cur) {
+    const p = h.seen[k] || [0, 0];
+    if (c.ms > p[0] || c.turns > p[1]) got.push([c.title, Math.max(0, c.ms - p[0]), Math.max(0, c.turns - p[1])]);
+  }
+  const ms = sum(got, g => g[1]);
+  if (ms >= MIN) {
+    let bar = h.bars.at(-1);
+    if (!bar || bar.b !== h.mark || new Date(bar.b).toDateString() !== new Date(now).toDateString()) h.bars.push(bar = { a: h.mark, b: now, ms: 0, turns: 0, books: [] });
+    bar.b = now; bar.ms += ms; bar.turns += sum(got, g => g[2]);  // several syncs in one day share a bar
+    for (const [t, m] of got) { const e = bar.books.find(x => x[0] === t); if (e) e[1] += m; else if (m) bar.books.push([t, m]); }
+    bar.books.sort((x, y) => y[1] - x[1]);
+  }
+  if (ms >= MIN || !got.length) {  // under a minute: leave it to add up until next time
+    h.seen = h.seen || {}; h.mark = now;
+    for (const [k, c] of cur) h.seen[k] = [c.ms, c.turns];
+  }
+  h.last = now;
+  return store.set('history', h);
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────
+let books = [], covers = {}, link = null, busy = false, fromFile = '', syncView = 'chart';
+let sort = 'order', dir = -1, filt = 'All', query = '', open = null;
+const dl = r => r.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+const meter = (p, l) => `<div class="meter" role="progressbar" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(l)}"><i style="width:${p}%"></i></div>`;
+const finished = b => b.pct >= 100;
+function cover(b, big) {
+  if (covers[hash(b)]) return `<img class="cover" src="${covers[hash(b)]}" alt="">`;
+  const lines = [''];
+  for (const w of b.title.split(/\s+/)) (lines.at(-1) + ' ' + w).trim().length > 13 && lines.at(-1) ? lines.push(w) : lines[lines.length - 1] = (lines.at(-1) + ' ' + w).trim();
+  return `<svg class="cover" viewBox="0 0 100 150" aria-hidden="true">` + (big
+    ? lines.slice(0, 7).map((l, i) => `<text x="9" y="${24 + i * 15}" font-size="12.5" font-weight="600">${esc(l.slice(0, 15))}</text>`).join('') + '<path d="M9 138h30" stroke="#272621" stroke-width="2"/>'
+    : '<path d="M12 22h60M12 38h42" stroke="#272621" stroke-width="7"/><path d="M12 132h26" stroke="#272621" stroke-width="4"/>') + '</svg>';
+}
+const slot = (b, big) => `<div data-c="${hash(b)}">${cover(b, big)}</div>`;
+
+function drawTop() {
+  const cur = books.filter(b => b.order).sort((a, b) => b.order - a.order)[0];
+  const T = sum(books, b => b.ms), O = sum(books, b => b.opens), P = sum(books, b => b.turns);
+  $('#nowh').textContent = cur && finished(cur) ? 'Last read' : 'Reading now';
+  $('#now').innerHTML = !cur ? '<p class="by">No books opened yet. Open one on the device, read a little, close it, then sync again.</p>' :
+    `<div class="now">${slot(cur, true)}<div><h3>${esc(cur.title)}</h3><div class="by">${esc(cur.author)}</div>${meter(cur.pct, cur.title)}
+    <div class="ends num"><span>${finished(cur) ? 'Finished' : cur.pct + '%'}</span><span>${!finished(cur) && cur.left ? `about ${dur(cur.left)} left` : ''}</span></div></div></div>
+    <dl>${dl([['Reading time', dur(cur.ms)], ['Sessions', nf(cur.opens)], ['Pages turned', nf(cur.turns)]])}</dl>`;
+  $('#lib').innerHTML = dl([['Books', nf(books.length)], ['Started', nf(books.filter(b => b.opens).length)], ['Finished', nf(books.filter(finished).length)], ['Reading time', dur(T)], ['Sessions', nf(O)],
+    ['Average session', O ? dur(T / O) : '–'], ['Pages turned', nf(P)], ['Pages per minute', T >= MIN ? (P / (T / MIN)).toFixed(1) : '–']]);
+}
+
+function drawSync() {
+  const h = store.get('history'), el = $('#sync');
+  $('#syncsec').hidden = !!fromFile || !h;
+  if (!h || fromFile) return;
+  if (!h.bars.length) {
+    el.innerHTML = `<p class="lead">Counting from your first sync on ${day(h.first)}. Read for a while, then sync again to see how much you read in between.</p>`; return;
+  }
+  const last = h.bars.at(-1), tot = sum(h.bars, b => b.ms), S = h.bars.slice(-12), top = Math.max(...S.map(b => b.ms)) / 36e5;
+  const step = [.25, .5, 1, 2, 5, 10, 20, 50, 100].find(s => top / s <= 4) || 200, max = Math.ceil(top / step + .15) * step;
+  const pos = b => b.ms / 36e5 / max * 100;
+  const lead = `You read for <b class="num">${dur(last.ms)}</b> ${day(last.a) === day(last.b) ? 'on ' + day(last.b) : `between ${day(last.a)} and ${day(last.b)}`}` +
+    (h.bars.length > 1 ? `, and <b class="num">${dur(tot)}</b> since you started syncing on ${day(h.first)}` : '') + '.' + (h.mark !== last.b && day(h.last) !== day(last.b) ? ` Nothing new as of ${day(h.last)}.` : '');
+  const tab = (k, l) => `<button data-v="${k}" aria-pressed="${syncView === k}">${l}</button>`;
+  const best = Math.max(...h.bars.map(b => b.ms));
+  el.innerHTML = `<div class="synchead"><p class="lead">${lead}</p><div class="tabs">${tab('chart', 'Chart')}${tab('table', 'Table')}</div></div>` + (syncView === 'chart' ? `
+    <div class="plot">${Array.from({ length: Math.floor(max / step + 1e-9) }, (_, i) => (i + 1) * step).map(v => `<div class="grid" style="bottom:${v / max * 100}%"><span>${step < 1 ? Math.round(v * 60) + 'm' : v + 'h'}</span></div>`).join('')}
+    <div class="bars">${S.map((b, i) => `<button class="bar" data-i="${i}" aria-label="${range(b.a, b.b)}: ${dur(b.ms)}"><i style="height:${pos(b)}%"></i>${i === S.length - 1 ? `<b style="bottom:calc(${pos(b)}% + 5px)">${dur(b.ms)}</b>` : ''}</button>`).join('')}</div>
+    <div class="tip" hidden></div></div>
+    <div class="ticks">${S.map(b => `<span>${day(b.b).replace(/ \d{4}$/, '')}</span>`).join('')}</div>` : `
+    <table class="log"><thead><tr><th>When</th><th>Reading time</th><th>Mostly</th><th>Pages</th></tr></thead>
+    <tbody>${[...h.bars].reverse().map(b => `<tr><td class="when num">${range(b.a, b.b)}</td><td class="amount num"><div><i style="width:${Math.max(1, b.ms / best * 62)}%"></i><span>${dur(b.ms)}</span></div></td>
+      <td class="what">${esc(b.books[0]?.[0] || '')}${b.books.length > 1 ? ` and ${b.books.length - 1} more` : ''}</td><td class="num">${nf(b.turns)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td class="when">In all</td><td class="amount num">${dur(tot)}</td><td class="what"></td><td class="num">${nf(sum(h.bars, b => b.turns))}</td></tr></tfoot></table>`) +
+    `<p class="note">${syncView === 'chart' ? 'Each bar is the reading done up to that sync.' : 'Each row is the reading done between two syncs.'} The X4 has no clock, so it can't tell which days you read on.</p>`;
+  const tip = el.querySelector('.tip'), plot = el.querySelector('.plot');
+  el.querySelectorAll('.bar').forEach(n => {
+    const b = S[n.dataset.i];
+    n.onmouseenter = n.onfocus = () => {
+      tip.innerHTML = `${range(b.a, b.b)}<br>${dur(b.ms)}, ${nf(b.turns)} pages`; tip.hidden = false;
+      const half = tip.offsetWidth / 2;
+      tip.style.left = Math.max(half - 40, Math.min(plot.clientWidth - half, n.offsetLeft + n.offsetWidth / 2)) + 'px';
+      tip.style.top = (1 - pos(b) / 100) * plot.clientHeight + 'px';
+    };
+    n.onmouseleave = n.onblur = () => tip.hidden = true;
+  });
+}
+$('#sync').onclick = e => { const v = e.target.dataset.v; if (v) { syncView = v; drawSync(); $(`#sync [data-v=${v}]`).focus(); } };
+
+const COL = [['Book', 'title'], ['Progress', 'pct'], ['Time', 'ms'], ['Sessions', 'opens'], ['Pages', 'turns'], ['Last read', 'order']];
+const F = { All: () => true, Reading: b => b.opens && !finished(b), Finished: finished, 'Not started': b => !b.opens && !finished(b) };
+const dash = '<span class="dim">–</span>';
+function drawBooks() {
+  $('#filters').innerHTML = Object.keys(F).map(k => `<button data-f="${k}" aria-pressed="${k === filt}">${k} ${books.filter(F[k]).length}</button>`).join('');
+  $('#head').innerHTML = '<th></th>' + COL.map(([l, k]) => `<th ${sort === k ? `aria-sort="${dir < 0 ? 'descending' : 'ascending'}"` : ''}><button data-k="${k}">${l}${sort === k ? (dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`).join('');
+  const list = books.filter(F[filt]).filter(b => (b.title + ' ' + b.author + ' ' + b.series).toLowerCase().includes(query))
+    .sort((a, b) => ((sort === 'title' ? a.title.localeCompare(b.title) : a[sort] - b[sort]) * dir) || a.title.localeCompare(b.title));
+  $('#rows').innerHTML = list.map(b => `<tr class="${open === b.id ? 'open' : ''}"><td>${slot(b)}</td><td><button class="t" data-id="${b.id}" aria-expanded="${open === b.id}">${esc(b.title)}</button><div class="by">${esc(b.author)}</div></td>
+    <td><div class="pro num">${b.opens || b.pct ? meter(b.pct, b.title) + `<span>${finished(b) ? 'Finished' : b.pct + '%'}</span>` : '<span class="dim" style="width:auto">Not started</span>'}</div></td>
+    <td class="num">${b.ms ? dur(b.ms) : dash}</td><td class="num">${b.opens ? nf(b.opens) : dash}</td><td class="num">${b.turns ? nf(b.turns) : dash}</td>
+    <td class="num">${b.ago === undefined ? dash : b.ago === 0 ? 'Latest' : b.ago === 1 ? '1 book ago' : b.ago + ' books ago'}</td></tr>` + (open !== b.id ? '' :
+    `<tr><td class="det" colspan="7">${b.opens ? `<dl>${dl([['Reading time', dur(b.ms)], ['Average session', dur(b.ms / b.opens)], ['Sessions', nf(b.opens)], ['Pages per minute', b.ms >= MIN ? (b.turns / (b.ms / MIN)).toFixed(1) : '–'],
+      ['Pages turned', nf(b.turns)], ['Time left', finished(b) ? 'None' : b.left ? 'about ' + dur(b.left) : '–'], ...(b.series ? [['Series', esc(b.series)], ['Volume', b.vol || '–']] : [])])}</dl>` : `<span class="by">You haven't opened this one yet.</span>`}</td></tr>`)).join('') ||
+    `<tr><td colspan="7" class="by" style="padding:22px 0">${books.length ? 'No books match. Try another search or filter.' : 'No books on this device yet.'}</td></tr>`;
+}
+$('#filters').onclick = e => { const f = e.target.dataset.f; if (f) { filt = f; open = null; drawBooks(); $(`#filters [data-f="${f}"]`).focus(); } };
+$('#q').oninput = e => { query = e.target.value.toLowerCase().trim(); drawBooks(); };
+$('#head').onclick = e => { const k = e.target.dataset.k; if (!k) return; dir = sort === k ? -dir : k === 'title' ? 1 : -1; sort = k; drawBooks(); $(`#head [data-k=${k}]`).focus(); };
+$('#rows').onclick = e => { const id = e.target.dataset.id; if (id === undefined) return; open = open === +id ? null : +id; drawBooks(); $(`#rows [data-id="${id}"]`).focus(); };
+
+function drawSeries() {
+  const names = [...new Set(books.map(b => b.series).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  $('#seriessec').hidden = !names.length;
+  $('#series').innerHTML = names.map(s => {
+    const v = books.filter(b => b.series === s).sort((a, b) => a.vol - b.vol || a.title.localeCompare(b.title));
+    return `<div><div><div style="font-size:19px">${esc(s)}</div><div class="by num">${v.filter(finished).length} of ${v.length} on this device finished</div></div>
+      <div class="vols">${v.map(b => `<figure title="${esc(b.title)}: ${b.pct}%">${slot(b)}${meter(b.pct, b.title)}</figure>`).join('')}</div><div class="num">${dur(sum(v, b => b.ms))}</div></div>`;
+  }).join('');
+}
+function draw() { $('#none').hidden = true; $('#data').hidden = false; open = null; drawTop(); drawSync(); drawBooks(); drawSeries(); }
+
+function say(text, cls = '') { const s = $('#state'); s.textContent = text; s.className = cls; }
+function notice(text) { $('#notice').hidden = !text; $('#notice').textContent = text || ''; }
+function drawState() {
+  const lib = store.get('library'), when = lib ? `, synced ${clock(lib.t)}` : '';
+  $('#connect').textContent = link ? 'Sync again' : 'Connect device';
+  $('#connect').disabled = busy || !('serial' in navigator);
+  $('#openfile').disabled = busy;
+  $('#disconnect').hidden = !link || busy;
+  if (!busy) say(fromFile ? `Showing ${fromFile}` : link ? 'Connected' + when : lib ? `Not connected${when.replace('synced', 'last synced')}` : 'Not connected', link && !fromFile ? 'on' : '');
+}
+
+// ── Actions ──────────────────────────────────────────────────────────────────
+const USB = { usbVendorId: 0x303A, usbProductId: 0x1001 };
+async function connect() {
+  const known = (await navigator.serial.getPorts()).filter(p => { const i = p.getInfo(); return i.usbVendorId === USB.usbVendorId && i.usbProductId === USB.usbProductId && p.connected !== false; });
+  const port = known.length === 1 ? known[0] : await navigator.serial.requestPort({ filters: [USB] });
+  const l = new Link(port, () => { if (link === l) { link = null; if (!busy) drawState(); } });
+  try { await l.open(); } catch { throw new Error('Could not open the device. If the Manager is open in another tab, close it and try again.'); }
+  link = l;
+}
+async function sync() {
+  if (busy) return;
+  busy = true; notice(''); drawState();
+  try {
+    if (!link) { say('Pick your device'); await connect(); }
+    say('Reading your stats…');
+    let raw = null;
+    for (const f of ['', '.tmp', '.bak.1']) if ((raw = await link.read(`${DATA}/book_index.dat${f}`, 1 << 20))) break;
+    if (!raw) throw new Error('No stats on this device yet. Open a book on it first, then try again.');
+    const now = Date.now(), text = new TextDecoder().decode(raw);
+    books = parse(text); fromFile = '';
+    const saved = store.set('library', { t: now, head: text.split('\n')[0], lines: books.map(b => b.line) });
+    if (!addToHistory(books, now) || !saved) notice("This browser isn't letting the page save anything, so your sync history won't be kept. Private windows do this.");
+    draw();
+    await getCovers();
+  } catch (e) {
+    if (e.name !== 'NotFoundError') notice(e.message);
+  } finally { busy = false; drawState(); }
+}
+async function getCovers() {
+  const need = books.filter(b => !covers[hash(b)]).sort((a, b) => b.order - a.order);
+  let n = 0;
+  for (const b of need) {
+    say(`Getting covers, ${++n} of ${need.length}`);
+    let img = null;
+    try { const d = await link.read(coverPath(b), 1 << 16); img = d && coverImage(d); }
+    catch (e) { if (!link || link.dead) throw new Error('The device was disconnected before all covers arrived. Your stats are complete.'); }
+    if (!img) continue;
+    covers[hash(b)] = img;
+    document.querySelectorAll(`[data-c="${hash(b)}"]`).forEach(s => s.innerHTML = cover(b));
+  }
+  const keep = {}; for (const b of books) if (covers[hash(b)]) keep[hash(b)] = covers[hash(b)];
+  store.set('covers', keep);  // too big for this browser: they just load again next time
+}
+$('#connect').onclick = sync;
+$('#disconnect').onclick = async () => { const l = link; link = null; await l.close(); drawState(); };
+$('#openfile').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { books = parse(await f.text()); fromFile = f.name; draw(); notice("You're looking at a saved file. It isn't stored here or added to your sync history."); }
+  catch (err) { notice(err.message); }
+  drawState();
+};
+$('#wipe').onclick = async () => {
+  if (!confirm('Delete your last sync, covers and sync history from this browser? This cannot be undone. Your device is not affected.')) return;
+  store.clear(); covers = {}; books = []; fromFile = '';
+  $('#data').hidden = true; $('#none').hidden = false; drawState(); notice('Everything saved here has been deleted.'); scrollTo(0, 0);
+};
+
+const lib = store.get('library');
+if (lib) { covers = store.get('covers') || {}; try { books = parse([lib.head, ...lib.lines].join('\n')); draw(); } catch {} }
+if (!('serial' in navigator)) notice("This browser can't connect to the device. Use Chrome or Edge on a computer, or open a saved file.");
+drawState();
+</script>
+</body>
+</html>
