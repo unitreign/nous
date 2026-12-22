@@ -313,7 +313,53 @@ void Application::prepare_book_stats_for_sleep_() {
                         best_time_left_ms, best_page_turns, best_path);
 }
 
+// "Show Last Page": put the open book's page on screen with a small tag, so it
+// stays readable while asleep. Must run before the reader is stopped.
+// Returns false when it doesn't apply and the normal sleep image should be used.
+bool Application::draw_last_page_for_sleep_(DrawBuffer& buf) {
+  if (!show_last_page_ || !screen_mgr_.contains(&reader_) || !reader_.is_open())
+    return false;
+  // Books in the hidden folder are private: never leave their text on screen.
+  if (reader_.get_path().find("/.hidden/") != std::string::npos)
+    return false;
+
+  // Reader Options and friends may have switched to the menu rotation.
+  buf.set_rotation(rotation_from_setting(rotate_reader_));
+  if (!reader_.render_for_sleep(buf))
+    return false;
+
+  if (show_sleep_text_) {
+    BitmapFont font;
+    ListMenuScreen::init_tag_font(font);
+    if (font.valid()) {
+      static const char kText[] = "sleeping";
+      static constexpr size_t kLen = sizeof(kText) - 1;
+      static constexpr int kPadX = 12, kPadY = 3, kMargin = 4;
+      const int tw = static_cast<int>(font.word_width(kText, kLen, FontStyle::Regular));
+      const int w = tw + kPadX * 2;
+      const int h = font.y_advance() + kPadY * 2;
+      const int x = (buf.width() - w) / 2;
+      const int y = buf.height() - h - kMargin;
+      buf.fill_rect(x - 2, y - 2, w + 4, h + 4, true);  // white outline to separate it from text
+      buf.fill_rect(x, y, w, h, false);
+      buf.draw_text_proportional(x + kPadX, y + kPadY + font.baseline(), kText, kLen, font, true);
+    }
+  }
+  buf.full_refresh(RefreshMode::Full, /*turnOffScreen=*/true);
+  return true;
+}
+
 void Application::do_sleep_(DrawBuffer& buf) {
+  if (draw_last_page_for_sleep_(buf)) {
+    MR_LOGI("sleep", "do_sleep_: showing last page");
+    if (IScreen* top = screen_mgr_.top())
+      top->stop();
+    save_settings_();
+    buf.deep_sleep();
+    running_ = false;
+    return;
+  }
+
   // Pre-capture book stats before stop() so live progress/chapter data is available.
   if (sleep_image_path_ == "book-stats:")
     prepare_book_stats_for_sleep_();
@@ -663,6 +709,7 @@ void microreader::Application::save_settings_() {
   std::fprintf(f, "menu_theme=%u\n", static_cast<unsigned>(menu_theme_));
   std::fprintf(f, "selector_style=%u\n", static_cast<unsigned>(selector_style_));
   std::fprintf(f, "sleep_text=%u\n", show_sleep_text_ ? 1u : 0u);
+  std::fprintf(f, "last_page=%u\n", show_last_page_ ? 1u : 0u);
   std::fprintf(f, "conv_log=%u\n", conv_log_enabled_ ? 1u : 0u);
   if (!last_seen_version_.empty())
     std::fprintf(f, "last_version=%s\n", last_seen_version_.c_str());
@@ -890,6 +937,8 @@ void microreader::Application::load_settings_() {
       selector_style_ = static_cast<uint8_t>(uval <= 2 ? uval : 0);
     else if (std::sscanf(line, "sleep_text=%u", &uval) == 1)
       show_sleep_text_ = (uval != 0);
+    else if (std::sscanf(line, "last_page=%u", &uval) == 1)
+      show_last_page_ = (uval != 0);
     else if (std::sscanf(line, "conv_log=%u", &uval) == 1)
       conv_log_enabled_ = (uval != 0);
     else if (std::sscanf(line, "last_version=%511[^\n]", sval) == 1)

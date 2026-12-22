@@ -1010,6 +1010,11 @@ bool ReaderScreen::render_current_page(DrawBuffer& buf) {
   return true;
 }
 
+bool ReaderScreen::render_for_sleep(DrawBuffer& buf) {
+  nav_history_.clear();
+  return render_current_page(buf);
+}
+
 bool ReaderScreen::next_page_and_render(DrawBuffer& buf) {
   if (!open_ok_)
     return false;

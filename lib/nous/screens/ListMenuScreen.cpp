@@ -61,6 +61,10 @@ void ListMenuScreen::apply_ui_font(BitmapFont& out) {
   }
 }
 
+void ListMenuScreen::init_tag_font(BitmapFont& out) {
+  out.init(kFontData_ui_medium_mbf, kFontData_ui_medium_mbf_size);
+}
+
 static constexpr int kHeaderY = 15;         // top padding before the title text
 static constexpr int kHeaderBottomGap = 4;  // gap between last header line and first list item
 // The hint row (nav glyphs + battery bar) is centred on a line kHintCenterY pixels above the

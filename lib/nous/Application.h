@@ -194,6 +194,9 @@ class Application {
 
   bool show_sleep_text() const { return show_sleep_text_; }
   void set_show_sleep_text(bool v) { show_sleep_text_ = v; save_settings_(); }
+  // Sleeping with a book open keeps its page on screen instead of the sleep image.
+  bool show_last_page() const { return show_last_page_; }
+  void set_show_last_page(bool v) { show_last_page_ = v; save_settings_(); }
 
   bool show_whats_new_on_update() const { return show_whats_new_on_update_; }
   void set_show_whats_new_on_update(bool v) { show_whats_new_on_update_ = v; save_settings_(); }
@@ -407,6 +410,7 @@ class Application {
   bool show_converted_indicator_ = true;
   bool show_reader_images_ = true;
   bool show_sleep_text_ = true;
+  bool show_last_page_ = false;
   bool sunlight_fading_fix_ = false;
   bool conv_log_enabled_ = false;
   uint8_t battery_display_ = 0;  // 0=icon, 1=number, 2=both

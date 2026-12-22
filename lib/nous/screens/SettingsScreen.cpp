@@ -100,6 +100,10 @@ static std::string get_sleep_image_label(const std::string& path) {
   return label;
 }
 
+static std::string get_last_page_label(bool on) {
+  return std::string("Show Last Page: ") + (on ? "On" : "Off");
+}
+
 static std::string get_sleep_text_label(bool shown) {
   return std::string("Sleep Text: ") + (shown ? "Show" : "Hide");
 }
@@ -242,7 +246,7 @@ void SettingsScreen::on_start() {
   idx_invert_front_ = idx_invert_front_reader_ = -1;
   idx_invert_side_ = idx_invert_side_reader_ = idx_power_short_ = -1;
   idx_series_view_ = idx_rotate_display_ = idx_reader_rotate_display_ = idx_menu_font_ = -1;
-  idx_font_ = idx_sleep_image_ = idx_sleep_text_ = idx_reader_images_ = idx_sunlight_fading_ = -1;
+  idx_font_ = idx_sleep_image_ = idx_sleep_text_ = idx_last_page_ = idx_reader_images_ = idx_sunlight_fading_ = -1;
   idx_full_refresh_ = -1;
   idx_battery_display_ = idx_sleep_timeout_ = idx_convert_all_ = idx_debug_log_ = idx_theme_ = -1;
   idx_selector_style_ = -1;
@@ -359,6 +363,9 @@ void SettingsScreen::on_start() {
 
   idx_sleep_image_ = count();
   add_item(get_sleep_image_label(sleep_images_[sleep_image_sel_idx_]));
+
+  idx_last_page_ = count();
+  add_item(get_last_page_label(app_ && app_->show_last_page()));
 
   idx_sleep_text_ = count();
   add_item(get_sleep_text_label(app_ ? app_->show_sleep_text() : true));
@@ -815,6 +822,14 @@ void SettingsScreen::on_select(int index) {
       bool v = !app_->show_reader_images();
       app_->set_show_reader_images(v);
       set_item_label(idx_reader_images_, get_reader_images_label(v));
+    }
+    return;
+  }
+  if (index == idx_last_page_) {
+    if (app_) {
+      bool v = !app_->show_last_page();
+      app_->set_show_last_page(v);
+      set_item_label(idx_last_page_, get_last_page_label(v));
     }
     return;
   }

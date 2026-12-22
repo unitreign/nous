@@ -49,6 +49,8 @@ class ListMenuScreen : public IScreen {
   // Initialise `out` with the MBF4 data for the current menu font size.
   // Declared here; implemented in ListMenuScreen.cpp (which owns the font headers).
   static void apply_ui_font(BitmapFont& out);
+  // Fixed 18px font for small overlays drawn outside menus (font data is only linked here).
+  static void init_tag_font(BitmapFont& out);
 
   // Global visual theme — affects all ListMenuScreen instances (static).
   enum class MenuTheme : uint8_t {
