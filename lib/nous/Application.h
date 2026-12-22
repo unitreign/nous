@@ -58,7 +58,8 @@ enum class ScreenId : uint8_t {
 };
 
 // Short-press power button action.
-enum class PowerShortPress : uint8_t { TurnOff = 0, Disabled = 1 };
+// NextPage / SkipPage turn 1 / 2 pages in the reader; on any other screen a tap sleeps.
+enum class PowerShortPress : uint8_t { TurnOff = 0, Disabled = 1, NextPage = 2, SkipPage = 3 };
 
 // Maps the rotate_display / rotate_reader setting value (0-3) to the DrawBuffer Rotation enum.
 // 0=Portrait(Deg90), 1=Landscape(Deg0), 2=Portrait-Flip(Deg270), 3=Landscape-Flip(Deg180)
@@ -110,6 +111,8 @@ class Application {
   void load_settings_();
   // Common sleep sequence (save state, show sleep image, set running_=false)
   void do_sleep_(DrawBuffer& buf);
+  bool draw_last_page_for_sleep_(DrawBuffer& buf);
+  bool handle_power_button_(uint32_t dt_ms, DrawBuffer& buf);  // true if the device went to sleep
 
   // Font management. set_reader_font() also propagates to the reader screen.
   void set_reader_font(const BitmapFontSet* fonts) {
@@ -379,6 +382,7 @@ class Application {
   PowerShortPress power_short_press_ = PowerShortPress::TurnOff;
   uint32_t power_held_ms_ = 0;
   bool power_long_triggered_ = false;
+  uint8_t power_presses_ = 0;  // presses seen but not yet released
   bool series_view_enabled_ = false;
 
   bool invert_menu_buttons_ = false;

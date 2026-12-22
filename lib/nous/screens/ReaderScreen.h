@@ -51,6 +51,10 @@ class ReaderScreen final : public IScreen {
 
   // Export helpers.
   bool render_current_page(DrawBuffer& buf);
+  // Current page without link-history hints or popups (as it looks after waking up).
+  bool render_for_sleep(DrawBuffer& buf);
+  // Extra forward page turns (power button), applied by the next update().
+  void queue_page_turns(int n) { queued_turns_ += n; }
   bool next_page_and_render(DrawBuffer& buf);
   bool is_open_ok() const;
   // When set, start() will pop back to the book list instead of converting if
@@ -165,6 +169,7 @@ class ReaderScreen final : public IScreen {
   std::vector<PageLink> page_links_;
   PickerOverlay picker_overlay_;
   bool picker_wants_pop_ = false;
+  int queued_turns_ = 0;
   int saved_progress_pct_ = 0;
 
   // Returns the filename stem of path_ (no directory, no extension).
@@ -184,6 +189,8 @@ class ReaderScreen final : public IScreen {
   void apply_grayscale_(DrawBuffer& buf);
   void render_text_(DrawBuffer& buf, const BitmapFontSet& fset, GrayPlane plane, bool white, int left_padding);
   bool next_page_();
+  // Lay out the page at page_pos_ without drawing it.
+  void layout_page_();
   bool prev_page_();
   bool load_chapter_(size_t idx);
   void mark_book_finished_();

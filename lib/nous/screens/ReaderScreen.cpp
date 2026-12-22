@@ -288,6 +288,7 @@ void ReaderScreen::start(DrawBuffer& buf, IRuntime& runtime) {
   reading_ms_total_ = 0;
   last_activity_ms_ = 0;
   page_turn_count_ = 0;
+  queued_turns_ = 0;
   MR_LOGI("reader", "start: path='%s'", path_.c_str());
 
   if (app_ && app_->font_manager())
@@ -553,6 +554,9 @@ void ReaderScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime&
     return;
   }
 
+  const int queued_turns = queued_turns_;
+  queued_turns_ = 0;
+
   if (picker_overlay_.is_open()) {
     if (picker_overlay_.update(buttons)) {
       if (picker_overlay_.is_open()) {
@@ -574,7 +578,7 @@ void ReaderScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime&
   }
 
   // Process press events in the order they arrived.
-  int page_delta = 0;
+  int page_delta = queued_turns;
   bool had_next_press = false;
   bool had_prev_press = false;
 
@@ -651,8 +655,15 @@ void ReaderScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime&
 
   bool changed = false;
   if (page_delta > 0) {
-    for (int i = 0; i < page_delta; ++i)
-      changed = next_page_() || changed;
+    for (int i = 0; i < page_delta; ++i) {
+      // next_page_() steps from the laid-out page, so each further turn needs a
+      // fresh layout; otherwise it repeats the same step (or skips a chapter).
+      if (i > 0)
+        layout_page_();
+      if (!next_page_())
+        break;
+      changed = true;
+    }
   } else if (page_delta < 0) {
     for (int i = 0; i > page_delta; --i)
       changed = prev_page_() || changed;
@@ -807,13 +818,10 @@ void ReaderScreen::render_page_(DrawBuffer& buf) {
   opts.show_images = !app_ || app_->show_reader_images();
   layout_engine_.set_font(font);
   layout_engine_.set_options(opts);
-  page_pos_ = layout_engine_.resolve_stable_position(page_pos_);
-  layout_engine_.set_position(page_pos_);
-
 #ifdef ESP_PLATFORM
   int64_t t_layout = esp_timer_get_time();
 #endif
-  page_ = layout_engine_.layout();
+  layout_page_();
   collect_page_links_();
 #ifdef ESP_PLATFORM
   long layout_us = (long)(esp_timer_get_time() - t_layout);
@@ -1092,6 +1100,12 @@ void ReaderScreen::apply_grayscale_(DrawBuffer& buf) {
   buf.write_ram_red();
 
   buf.grayscale_refresh();
+}
+
+void ReaderScreen::layout_page_() {
+  page_pos_ = layout_engine_.resolve_stable_position(page_pos_);
+  layout_engine_.set_position(page_pos_);
+  page_ = layout_engine_.layout();
 }
 
 bool ReaderScreen::next_page_() {

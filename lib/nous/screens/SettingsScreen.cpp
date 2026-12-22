@@ -45,7 +45,11 @@ static std::string get_side_reader_label(bool inv) {
   return std::string("Side (Reader): ") + (inv ? "Inverted" : "Normal");
 }
 static std::string get_power_short_label(PowerShortPress v) {
-  return std::string("Power Button Short Press: ") + (v == PowerShortPress::TurnOff ? "Turn Off" : "Disabled");
+  const char* name = "Turn Off";
+  if (v == PowerShortPress::Disabled)      name = "Disabled";
+  else if (v == PowerShortPress::NextPage) name = "Next Page";
+  else if (v == PowerShortPress::SkipPage) name = "Skip a Page";
+  return std::string("Power Button Short Press: ") + name;
 }
 
 static std::string get_sort_order_label(BookSortOrder order) {
@@ -744,7 +748,7 @@ void SettingsScreen::apply_picker_(int sel) {
       set_item_label(idx_font_, get_font_label(sd_fonts_[sel]));
     }
   } else if (picker_target_ == idx_power_short_) {
-    auto v = (sel == 1) ? PowerShortPress::Disabled : PowerShortPress::TurnOff;
+    auto v = (sel >= 0 && sel <= 3) ? static_cast<PowerShortPress>(sel) : PowerShortPress::TurnOff;
     if (app_) app_->set_power_short_press(v);
     set_item_label(idx_power_short_, get_power_short_label(v));
   } else if (picker_target_ == idx_sleep_image_) {
@@ -921,7 +925,7 @@ void SettingsScreen::on_select(int index) {
   }
   if (index == idx_power_short_) {
     const int cur = static_cast<int>(app_ ? app_->power_short_press() : PowerShortPress::TurnOff);
-    open_picker_("Power Button", idx_power_short_, {"Turn Off", "Disabled"}, cur);
+    open_picker_("Power Button", idx_power_short_, {"Turn Off", "Disabled", "Next Page", "Skip a Page"}, cur);
     return;
   }
   if (index == idx_rotate_display_) {

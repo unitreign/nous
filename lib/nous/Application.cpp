@@ -411,6 +411,54 @@ void Application::do_sleep_(DrawBuffer& buf) {
   running_ = false;
 }
 
+bool Application::handle_power_button_(uint32_t dt_ms, DrawBuffer& buf) {
+  if (power_short_press_ == PowerShortPress::TurnOff) {
+    if (!buttons_.is_pressed(Button::Power))
+      return false;
+    do_sleep_(buf);
+    return true;
+  }
+
+  // Every other mode: hold to sleep. A tap counts on release, so holding never
+  // turns a page first. Presses are counted from the history because a tap can
+  // start and end while a page refresh is blocking this loop.
+  uint8_t new_presses = 0;
+  for (uint8_t i = 0; i < buttons_.press_history_count; ++i)
+    if (static_cast<Button>(buttons_.press_history[i]) == Button::Power)
+      ++new_presses;
+  if (new_presses > 0)
+    power_held_ms_ = 0;
+  power_presses_ = static_cast<uint8_t>(power_presses_ + new_presses);
+
+  uint8_t taps = 0;
+  if (buttons_.is_down(Button::Power)) {
+    if (power_presses_ > 1) {  // the last press is still held
+      taps = static_cast<uint8_t>(power_presses_ - 1);
+      power_presses_ = 1;
+    }
+    power_held_ms_ += dt_ms;
+    if (!power_long_triggered_ && power_held_ms_ >= 800u) {
+      power_long_triggered_ = true;
+      do_sleep_(buf);
+      return true;
+    }
+  } else {
+    taps = power_presses_;
+    power_presses_ = 0;
+    power_held_ms_ = 0;
+    power_long_triggered_ = false;
+  }
+
+  if (taps == 0 || power_short_press_ == PowerShortPress::Disabled)
+    return false;
+  if (screen_mgr_.top() == &reader_ && reader_.is_open()) {
+    reader_.queue_page_turns(taps * (power_short_press_ == PowerShortPress::SkipPage ? 2 : 1));
+    return false;
+  }
+  do_sleep_(buf);
+  return true;
+}
+
 void Application::update(const ButtonState& buttons, uint32_t dt_ms, DrawBuffer& buf, IRuntime& runtime) {
   if (!started_)
     start(buf, runtime);
@@ -447,24 +495,8 @@ void Application::update(const ButtonState& buttons, uint32_t dt_ms, DrawBuffer&
     }
   }
 
-  if (power_short_press_ == PowerShortPress::Disabled) {
-    if (buttons_.is_down(Button::Power)) {
-      power_held_ms_ += dt_ms;
-      if (!power_long_triggered_ && power_held_ms_ >= 800u) {
-        power_long_triggered_ = true;
-        do_sleep_(buf);
-        return;
-      }
-    } else {
-      power_held_ms_ = 0;
-      power_long_triggered_ = false;
-    }
-  } else {
-    if (buttons_.is_pressed(Button::Power)) {
-      do_sleep_(buf);
-      return;
-    }
-  }
+  if (handle_power_button_(dt_ms, buf))
+    return;
 
   IScreen* top = screen_mgr_.top();
   if (top) {
@@ -823,7 +855,7 @@ void microreader::Application::load_settings_() {
     else if (std::sscanf(line, "inv_side_menu=%u", &uval) == 1)
       invert_side_menu_ = (uval != 0);
     else if (std::sscanf(line, "pwr_short=%u", &uval) == 1)
-      power_short_press_ = (uval == 1) ? PowerShortPress::Disabled : PowerShortPress::TurnOff;
+      power_short_press_ = (uval <= 3) ? static_cast<PowerShortPress>(uval) : PowerShortPress::TurnOff;
     else if (std::sscanf(line, "series_view=%u", &uval) == 1)
       series_view_enabled_ = (uval != 0);
     else if (std::sscanf(line, "rotate_display=%u", &uval) == 1)
